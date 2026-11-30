@@ -85,6 +85,10 @@ parser.add_argument('--run_dir',   default=None,
 parser.add_argument('--suffix',    default='',
                     help='Suffix of the previous-run directory names, for the retreat '
                          'runs (e.g. Rlow); set by run_all_CORE-ESM.py')
+parser.add_argument('--fields', default=None,
+                    help='Comma-separated subset of the flux fields to write '
+                         '(default: all). Used to rewrite a single variable, '
+                         'e.g. --fields libmassbfgr')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
 parser.add_argument('--run_suffix', default='',
@@ -216,7 +220,7 @@ fieldFL = ['acabf', 'libmassbfgr', 'libmassbffl', 'dlithkdt',
            'licalvf', 'ligroundf', 'lifmassbf']
 # GrIS source variables:
 #   acabf        <- output.nc        acab            (m/yr ice, packed)
-#   libmassbfgr  <- output_tavg.nc   basal_mbal_flux_tavg * f_ground (kg/m2/s)
+#   libmassbfgr  <- output_tavg.nc   basal_mbal_flux_tavg, unmasked (kg/m2/s)
 #   libmassbffl  <- ZEROS where floating ice, fill elsewhere (required
 #                  variable; the GrIS has no floating ice: floating_mask is
 #                  all zero, so the field is all fill)
@@ -386,6 +390,8 @@ print(time_dst)
 # Main processing loop
 # ----------------------------------------------------------------------
 for field in fieldFL:
+    if args.fields and field not in args.fields.split(','):
+        continue
 
     # Create the field output file.
     dstFile = f"{dstDir}{field}_{domain_id}_{source_id}_{ism_id}_{ISM_member_id}_{ESM_id}_{forcing_member_id}_{exp}_{set_counter}_{time_range}.nc"
