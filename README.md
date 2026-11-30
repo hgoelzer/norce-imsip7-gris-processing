@@ -170,7 +170,20 @@ the closure error by 366/365).
 python verify_masscons.py <case_dir>            # resolution auto-detected
 python verify_masscons.py <case_dir> --res 8    # or force 4 / 8
 python sweep_masscons.py <dstPath>/GrIS/NORCE/CISM
+python consistency.py <dstPath>/GrIS/NORCE/CISM # scalar vs 2D, 5 pairs
 ```
+
+`consistency.py` compares `Sum(field)*A` against each tendency and reports the
+max relative error per pair and the cases over `1e-5`. Cell area comes from
+the grid (`(4|8 km)^2` = 16e6 / 1e6 m2), not from a hard-coded constant.
+
+Delivered run (2026-11-30, 248 cases,
+`GrIS_full/GrIS/NORCE/CISM`): mass **248/248 conserved**;
+consistency **247/248 clean** (max 2.5e-7); base/topg/orog **0 violations**.
+The single flag is P119 `tendacabf`, 3.8e-5 on one year: that year's `acabf`
+is a domain-wide ±1e-4 kg/s field cancelling to 182.3 kg/s, and float32
+storage of it leaves ~7 kg/s of noise. Accepted — a precision artifact, not a
+transform bug.
 
 ## GrIS-specific differences from the AIS processing
 

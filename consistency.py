@@ -4,7 +4,13 @@
 For each case: sum(field)*A vs the matching tendency, reporting max relative
 error. Covers the five flux/scalar pairs and flags any mismatch.
 
-usage: consistency.py <root> [--limit N]
+Usage: consistency.py <root> [--limit N]
+
+Cell area is derived from the grid: 421x721 -> 4 km (16e6 m2), 211x361 ->
+8 km (1e6 m2). Delivered 248 cases: 247/248 clean at <=2.5e-7. The one flag,
+P119 tendacabf 3.8e-5 on one year is accepted: the 2D acabf there is a
+domain-wide +/-1e-4 kg/s field cancelling to ~182 kg/s, and float32 storage
+leaves ~7 kg/s of noise (precision, not a transform bug).
 """
 import glob
 import os

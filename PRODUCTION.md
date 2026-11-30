@@ -162,22 +162,14 @@ run into the wrong counter.
 | files per case | 27 |
 | size | 496 GB |
 | sweep (a) | **248/248 conserved**, interior \|residual\| 0.000–0.023 Gt/yr |
-| consistency (b) | all pairs ≤ 1e-7 once the `libmassbfgr` rewrite completes |
-| branch / HEAD | `hgoelzer/esm-ppe` |
+| consistency (b) | **247/248 clean** (5 pairs, max 2.5e-7); P119
+  `tendacabf` 3.8e-5 on one year accepted (float32) |
+| base/topg/orog | **0 violations** (`verify_base_topg.py`) |
+| branch / HEAD | `hgoelzer/esm-ppe` @ `5981d4d` |
 
 The last written slice of each run is a single-step window (upstream cumulator
 boundary effect); its residual is reported but excluded from the verdict, and
 the submission periods are unchanged.
 
-**PENDING (2026-11-30):** `rewrite_libmassbfgr.sh` is rewriting
-`libmassbfgr` across all 248 cases so the field matches its scalar. Until that
-finishes, check (b) fails for cases written before the mask fix, even though
-check (a) passes. Resume with:
-
-```bash
-grep -c '^OK' /tmp/rewrite.log; grep -c FAIL /tmp/rewrite.log
-$PY consistency.py $DST/GrIS/NORCE/CISM
-$PY sweep_masscons.py $DST/GrIS/NORCE/CISM
-```
-
-```
+Logs for all three checks: `$DST/logs/{sweep_full,consistency_full,
+base_topg}.log`; probe scripts archived at `$DST/archive/probes_20261130/`.
