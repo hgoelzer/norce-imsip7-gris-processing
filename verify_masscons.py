@@ -134,6 +134,12 @@ def check(case_dir, res, verbose=False):
         print('\nfirst/last interval are reported but excluded from the verdict.')
     print(f'\ninterior |resid2D| max  = {np.max(np.abs(interior)):.3f} Gt/yr')
     print(f'interior |resid2D| mean = {np.mean(np.abs(interior)):.3f} Gt/yr')
+    # lim must be the same mass as the 2D state (true when lim is derived from
+    # lithk; with --lim_from_imass it differs by the thin-ice reservoir).
+    rel = np.max(np.abs(mass_sc - mass_2d)/np.abs(mass_2d))
+    print(f'max |lim - Sum(lithk)*A*rhoi| / mass = {rel:.2e}'
+          + ('  (thin-ice reservoir: lim from imass)'
+             if rel > 1e-6 else '  (lim consistent with lithk)'))
     print(f'first slice residual     = {resid_2d[0]:+.3f} Gt '
           '(should be small: dilution-corrected)')
     print(f'last slice residual      = {resid_2d[-1]:+.3f} Gt '

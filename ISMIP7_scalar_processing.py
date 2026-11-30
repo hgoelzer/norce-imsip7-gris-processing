@@ -59,6 +59,9 @@ parser.add_argument('--ism_id',    default=ISM_ID,
 parser.add_argument('--run_suffix', default='',
                     help='Suffix of the input run directories, e.g. _Rmed for the retreat '
                          'ensemble (input dir = run_dir_map entry + suffix)')
+parser.add_argument('--lim_from_imass', action='store_true',
+                    help='Use scalars.nc:imass for lim instead of the default '
+                         'Sum(lithk)*A*rhoi derived from the 2D thickness')
 args = parser.parse_args()
 
 exp        = args.exp
@@ -68,6 +71,7 @@ path_exp   = args.path_exp
 dstPath    = args.dstPath
 ism_id     = args.ism_id
 run_suffix = args.run_suffix
+lim_from_imass = args.lim_from_imass
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
@@ -220,11 +224,28 @@ try:
         _smb2d_ = np.array(_t['sfc_mbal_flux_tavg'][:], dtype='f8')
         _melt2d = np.array(_t['melt_rate_tavg'][:], dtype='f8')
     _i = 2 if nt > 3 else nt - 1
-    _A = float(np.sum(_smb2d_[_i])) / abs(float(tsmbfc[_i]))
+    # total_smb_flux_tavg [kg/s] = sum(sfc_mbal_flux_tavg) * A   ->  A in m^2
+    _A = abs(float(tsmbfc[_i])) / float(np.sum(_smb2d_[_i]))
+    if not 1e6 < _A < 1e9:
+        sys.exit(f'Error: derived cell area {_A:.4g} m2 is implausible')
     tlatmeltfc = -rhoi*np.sum(_melt2d, axis=(1, 2), dtype='f8')*_A/sPerY_scalar
 except Exception:
     sys.exit('Error: cannot derive grid area for the frontal-melt scalar '
              f'(missing {_run_dir_scalar}/output_tavg.nc?)')
+
+# ----------------------------------------------------------------------
+# lim from the 2D thickness: lim[t] = Sum(lithk[t]) * A * rhoi
+# ----------------------------------------------------------------------
+# lithk is exactly thk from output.nc (HG grid, 4 km: 721x421), so the derived
+# scalar is consistent with the 2D state by construction. A is the same cell
+# area calibrated above; rhoi is the ice density used for the fluxes.
+try:
+    with Dataset(f'{_run_dir_scalar}/output.nc', 'r') as _o:
+        _thk = np.ma.filled(_o['thk'][:].astype('f8'), 0.0)
+    lithk_massc = np.sum(_thk, axis=(1, 2))*_A*rhoi
+except Exception:
+    sys.exit('Error: cannot read thk for the lithk-derived lim '
+             f'(missing {_run_dir_scalar}/output.nc?)')
 
 
 # ----------------------------------------------------------------------
@@ -326,7 +347,19 @@ for field in outField:
             lim.units         = 'kg'
             lim.long_name     = 'total ice mass'
             lim.standard_name = 'land_ice_mass'
-            lim[:] = imassc[:]
+            # Default: derive the total ice mass from the 2D thickness field
+            # written to lithk, so lim and lithk are consistent by
+            # construction and the mass budget closes on all ice:
+            #     lim[t] = Sum(lithk[t]) * A * rhoi
+            # With --lim_from_imass use scalars.nc:imass instead, which masks
+            # ice thinner than ice_limit (1 m) and therefore leaves a thin-ice
+            # residual in the closure check.
+            if lim_from_imass:
+                lim[:] = imassc[:]
+                print('lim <- scalars.nc:imass')
+            else:
+                lim[:] = lithk_massc[:]
+                print(f'lim <- Sum(lithk)*A*rhoi ({nt} slices)')
 
         if field in ['limnsw']:
             limnsw = ncid.createVariable(field, 'f4', ('time'), fill_value=netCDF4.default_fillvals['f4'])

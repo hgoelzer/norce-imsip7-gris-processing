@@ -116,6 +116,14 @@ The tendencies are built to make the flux terms fully explain the mass change
    `tendlicalvf = total_calving_flux_tavg - tendlifmassbf`.
 4. **2D `acabf`** is `sfc_mbal_flux_tavg` (applied SMB, kg m-2 s-1), not the
    `acab` snapshot.
+5. **`lim` from the 2D thickness.** Default is
+   `lim[t] = Sum(lithk[t]) * A * rhoi`, so the scalar mass is the same mass
+   as the 2D state and the budget closes on all ice. `--lim_from_imass`
+   restores the old `scalars.nc:imass`, which masks ice thinner than
+   `ice_limit` (1 m) and leaves a thin-ice residual (~0.05 Gt/yr typical,
+   40+ Gt/yr in collapse years). `limnsw` still comes from
+   `imass_above_flotation` in both modes (`f_flotation` needs `topg`, so it
+   cannot be integrated as a simple thickness difference).
 
 Retreat-ensemble input dirs carry a `_Rmed`-style suffix; pass it with
 `--run_suffix _Rmed` to the individual scripts or to the wrapper.

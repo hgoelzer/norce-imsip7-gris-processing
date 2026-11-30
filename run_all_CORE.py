@@ -71,6 +71,7 @@ RUNS = [
 path_exp = PATH_EXP
 dstPath  = None   # None -> each script's config.py default
 run_suffix = ''   # set in main() from --run_suffix
+lim_from_imass = False  # set in main() from --lim_from_imass
 
 
 def run_dir(exp, ESM_num, RCM_num):
@@ -127,10 +128,14 @@ def main():
     parser.add_argument('--run_suffix', default='',
                         help='Suffix of the input run directories, e.g. _Rmed '
                              'for the retreat ensemble')
+    parser.add_argument('--lim_from_imass', action='store_true',
+                        help='Write lim from scalars.nc:imass (default: derive '
+                             'it from lithk)')
     args = parser.parse_args()
 
-    global run_suffix, path_exp, dstPath
+    global run_suffix, path_exp, dstPath, lim_from_imass
     run_suffix = args.run_suffix
+    lim_from_imass = args.lim_from_imass
     if args.path_exp:
         path_exp = args.path_exp
     if args.dstPath:
@@ -170,6 +175,8 @@ def main():
                    '--path_exp', path_exp, '--run_suffix', run_suffix]
             if dstPath:
                 cmd += ['--dstPath', dstPath]
+            if lim_from_imass and script == 'ISMIP7_scalar_processing.py':
+                cmd += ['--lim_from_imass']
             if args.dryrun:
                 print('    [dryrun]', ' '.join(cmd))
                 continue
