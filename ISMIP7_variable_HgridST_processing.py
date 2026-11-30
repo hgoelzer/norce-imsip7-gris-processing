@@ -66,6 +66,9 @@ parser.add_argument('--dstPath',   default=DST_PATH,
                     help='Base path for output')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
+parser.add_argument('--run_suffix', default='',
+                    help='Suffix of the input run directories, e.g. _Rmed for the retreat '
+                         'ensemble (input dir = run_dir_map entry + suffix)')
 args = parser.parse_args()
 
 exp      = args.exp
@@ -73,7 +76,8 @@ ESM_num  = args.ESM_num
 RCM_num  = args.RCM_num
 path_exp = args.path_exp
 dstPath  = args.dstPath
-ism_id   = args.ism_id
+ism_id     = args.ism_id
+run_suffix = args.run_suffix
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
@@ -141,7 +145,7 @@ run_dir_map = {
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = run_dir_map[exp]
+    run_dir = run_dir_map[exp] + run_suffix
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 

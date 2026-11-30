@@ -98,6 +98,37 @@ python run_all_CORE.py --dryrun
 python verify_base_topg.py
 ```
 
+## Mass conservation (`hgoelzer/masscon-fix`)
+
+The tendencies are built to make the flux terms fully explain the mass change
+(interior years close to float32 precision; see `verify_masscons.py`):
+
+1. **Annual-mean scalars.** `tendacabf`/`tendlibmassbfgr`/`tendlicalvf`/
+   `tendligroundf` come from `total_*_flux_tavg`, not the instantaneous
+   end-of-year snapshots (up to ~236 Gt/yr error in collapse years).
+2. **First-slice dilution.** Every `_tavg`-derived field has slice 0 scaled by
+   `(nc0+1)/nc0` (`nc0` from `scalars.nc:tstep_count`), i.e. 7/6 at 4 km,
+   3/2 at 8 km.
+3. **Frontal melt split.** `lifmassbf = -rhoi*melt_rate_tavg/sPerY` and
+   `licalvf = calving_flux_tavg + rhoi*melt_rate_tavg/sPerY` (clamped <= 0),
+   so `licalvf + lifmassbf` is exactly the calving flux with no double count.
+   The scalar `tendlifmassbf` is the integral of the same 2D field, and
+   `tendlicalvf = total_calving_flux_tavg - tendlifmassbf`.
+4. **2D `acabf`** is `sfc_mbal_flux_tavg` (applied SMB, kg m-2 s-1), not the
+   `acab` snapshot.
+
+Retreat-ensemble input dirs carry a `_Rmed`-style suffix; pass it with
+`--run_suffix _Rmed` to the individual scripts or to the wrapper.
+
+The **last** written slice is a single-step mean (upstream cumulator boundary
+effect) and is kept as requested (submission period unchanged); its residual
+is reported by `verify_masscons.py` and is not part of the verdict.
+
+```bash
+python verify_masscons.py <case_dir> --res 4    # 8 for PPE cases
+python run_all_CORE.py --run_suffix _Rmed --path_exp <proj> --dstPath <out>
+```
+
 ## GrIS-specific differences from the AIS processing
 
 1. **Masks live in `output_mask.nc`** — the GrIS `output.nc` has no
