@@ -103,10 +103,22 @@ in step. CORE/ESM use the `C`/`E` counters; PPE uses `--start`.
 
 ## 7. Verify the whole ensemble
 
+Two independent checks — run both:
+
 ```bash
+# (a) mass conservation: do the flux terms explain Delta lim / Delta lithk?
 $PY sweep_masscons.py $DST/GrIS/NORCE/CISM
 # resolution is detected per case (nx 421 -> 4 km, 211 -> 8 km)
 # expected: 248/248 cases conserved (interior years)
+
+# (b) scalar/2D consistency: is each tendency the integral of its 2D field?
+$PY consistency.py $DST/GrIS/NORCE/CISM
+# expected: all five pairs <= ~1e-7 (float32), no case above 1e-5
+```
+
+(a) alone is not sufficient: a case can conserve mass while its scalar and 2D
+terms disagree, if the disagreement is small next to the 1 Gt/yr tolerance.
+`libmassbfgr` was exactly that kind of defect.
 
 ## 8. Rebuilding individual cases
 
@@ -149,11 +161,23 @@ run into the wrong counter.
 | case directories | CORE 11 + ESM 12 + PPE 225 = **248** |
 | files per case | 27 |
 | size | 496 GB |
-| sweep | **248/248 conserved**, interior \|residual\| 0.000–0.023 Gt/yr |
-| branch / HEAD | `hgoelzer/esm-ppe` @ `e8bdaa9` |
+| sweep (a) | **248/248 conserved**, interior \|residual\| 0.000–0.023 Gt/yr |
+| consistency (b) | all pairs ≤ 1e-7 once the `libmassbfgr` rewrite completes |
+| branch / HEAD | `hgoelzer/esm-ppe` |
 
 The last written slice of each run is a single-step window (upstream cumulator
 boundary effect); its residual is reported but excluded from the verdict, and
 the submission periods are unchanged.
+
+**PENDING (2026-11-30):** `rewrite_libmassbfgr.sh` is rewriting
+`libmassbfgr` across all 248 cases so the field matches its scalar. Until that
+finishes, check (b) fails for cases written before the mask fix, even though
+check (a) passes. Resume with:
+
+```bash
+grep -c '^OK' /tmp/rewrite.log; grep -c FAIL /tmp/rewrite.log
+$PY consistency.py $DST/GrIS/NORCE/CISM
+$PY sweep_masscons.py $DST/GrIS/NORCE/CISM
+```
 
 ```
