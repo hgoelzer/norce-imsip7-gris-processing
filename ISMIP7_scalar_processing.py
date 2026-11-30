@@ -165,6 +165,9 @@ else:
 if args.set_counter:
     set_counter = args.set_counter
 
+# Run-directory grid tag, taken from --path_exp: 04km or 08km.
+grid = '_08km' if '_08km' in path_exp else '_04km'
+
 # ----------------------------------------------------------------------
 # Input run directory mapping (GrIS proj directory layout):
 #   historical -> historical_{m}_{r}
@@ -176,10 +179,10 @@ if args.set_counter:
 # ----------------------------------------------------------------------
 run_dir_map = {
     'historical': f"{path_exp}/historical_{ESM_num}_{RCM_num}",
-    'ssp370':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f70",
-    'ssp126':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f26",
-    'ssp585':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f85",
-    'ssp534-over': f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f34",
+    'ssp370':     f"{path_exp}/greenland{grid}v01_{ESM_num}_{RCM_num}_f70",
+    'ssp126':     f"{path_exp}/greenland{grid}v01_{ESM_num}_{RCM_num}_f26",
+    'ssp585':     f"{path_exp}/greenland{grid}v01_{ESM_num}_{RCM_num}_f85",
+    'ssp534-over': f"{path_exp}/greenland{grid}v01_{ESM_num}_{RCM_num}_f34",
     'ctrl':       f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}",
     'ocx':        f"{path_exp}/OCX",
 }
