@@ -143,6 +143,12 @@ The tendencies are built to make the flux terms fully explain the mass change
    40+ Gt/yr in collapse years). `limnsw` still comes from
    `imass_above_flotation` in both modes (`f_flotation` needs `topg`, so it
    cannot be integrated as a simple thickness difference).
+6. **`libmassbfgr` is not masked by `f_ground`.** `f_ground =
+   grounded_mask*ice_mask` is 0 for ice thinner than the 1 m `ice_limit`, but
+   the model still applies basal melt there and `total_bmb_flux_tavg`
+   includes it. Masking dropped real loss (~1.7e5 kg/s) and left a 1-5 Gt/yr
+   residual in 15 cases; the field is now `basal_mbal_flux_tavg` unmasked, so
+   `Sum(libmassbfgr)*A == tendlibmassbfgr` to float32.
 
 Retreat-ensemble input dirs carry a `_Rmed`-style suffix; pass it with
 `--run_suffix _Rmed` to the individual scripts or to the wrapper.
