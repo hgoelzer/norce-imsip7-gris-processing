@@ -23,18 +23,26 @@ separate environment and is not affected.
 
 ## Model / input
 
-- Model: CISM 2.0.5 (old driver), 4 km grid, `ism_id = CISM4`
-- Input (READONLY):
-  `/nird/datapeak/NS5011K/users/mali/CISM/GrIS/cism_storage/ismip7_gris_04km_old_driver/GrIS_04km_v01_geo01_ghf01_smb01_otf01_pow/proj`
+- Model: CISM 2.0.5 (old driver), 4 km and 8 km grids, `ism_id = CISM`
+- Input trees (READONLY), all under
+  `/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/`:
+  - `mali/cism_storage/norce-ismip7-gris-ensemble-{04,08}km/.../proj_otf{4.20,6.40,3.20}`
+    — CORE, ESM and the first five PPE groups
+  - `heig/norce-ismip7-gris-ensemble-{04,08}km_retreat/.../proj`
+    — the retreat PPE groups (`--suffix R05/R95/Rhigh/Rlow/Rmed`)
 - Run directories:
-  - `historical_{m01_r01,m02_r02}` (1950–2014)
-  - `greenland_04km_v01_{m01_r01,m02_r02}_{f26,f70,f85}`
-    (f26 = ssp126, f70 = ssp370 [to 2100], f85 = ssp585; 2015–2300 except f70)
+  - `historical_{m01_r01,m02_r02,m03..m07_r03}` (1950–2014)
+  - `greenland_{04,08}km_v01_{m}_{r}_{f26,f34,f70,f85}`
+    (f26 = ssp126, f34 = ssp534-over, f70 = ssp370 [to 2100], f85 = ssp585)
   - `ctrl-proj_{m01_r01,m02_r02}` (2015–2300)
   - `OCX` (1960–2025)
-  - `greenland_04km_v01_*_f34` (ssp534-over) exists but is NOT part of CORE
-- ESM mapping: m01 = CESM2-WACCM, m02 = MRI-ESM2-0; OCX has no ESM → `ERA`
-- Grid: 421×721 @ 4 km (x1/y1 thickness grid; x0/y0 velocity grid), crs epsg:3413
+- ESM mapping: m01 = CESM2-WACCM, m02 = MRI-ESM2-0, m03 = ACCESS-CM2,
+  m04 = CanESM5, m05 = GFDL-ESM4, m06 = IPSL-CM6A-LR, m07 = MPI-ESM1-2-HR;
+  OCX has no ESM → `ERA5`
+- ISM member id: `m001` for all CORE/ESM runs (SDBN and GEMB-SDBN1 are one
+  downscaling process), `m002` for the 8 km PPE members
+- Grid: 421×721 @ 4 km, 211×361 @ 8 km (x1/y1 thickness, x0/y0 velocity),
+  crs epsg:3413
 
 ## CORE experiment mapping
 
@@ -56,6 +64,10 @@ file names; the input run directories are resolved via `run_dir_map`
 | C010 | ctrl | ctrl-proj_m02_r02 | 2015–2300 |
 | C011 | ocx | OCX | 1960–2025 |
 
+ESM runs E001–E012 use the same trees (E001/E002 = `ssp534-over` f34 for
+m01/m02; E003/E004... = historical/ssp370 pairs for m03..m07). PPE groups
+P001–P225 are listed in `ppe_commands.sh`.
+
 ## Layout
 
 - 4 processing scripts (module-level, no `main()`; argparse with defaults
@@ -68,31 +80,38 @@ file names; the input run directories are resolved via `run_dir_map`
     libmassbffl is all zeros — required variable, but GrIS has no floating ice)
   - `ISMIP7_variable_VelogridST_processing.py` — velocity variables interpolated
     from x0/y0 to x1/y1 (xvelmean, yvelmean, strbasemag)
-- `run_all_CORE.py` — wrapper over all 4 scripts for all 11 runs (`--exp`, `--dryrun`)
+- `run_all_CORE-ESM.py` — wrapper over all 4 scripts for CORE (C001–C011),
+  ESM (E001–E012) and PPE (P001–P225) runs (`--set`, `--exp`, `--start`,
+  `--res`, `--suffix`, `--path_exp`, `--dstPath`, `--dryrun`)
 - `config.py` — central config (paths, interpreter, `ISM_ID`). **Edit this, not
   the scripts**, to change paths.
-- `CORE.csv` — experiment table: counter_id, experiment_id (lowercase:
-  `ctrl`), start/end year, ESM_id
+- `CORE.csv` / `ESM.csv` — experiment tables: counter_id, experiment_id
+  (lowercase: `ctrl`), start/end year, ESM_id
+- `ppe_commands.sh` — the 15 PPE groups (input tree, `--start`, member ids)
+- `verify_masscons.py` / `sweep_masscons.py` — mass-conservation checks
 - `verify_base_topg.py` — offline replication of the isschecker base/topg/orog
   consistency tests
-- Output: `../GrIS/NORCE/CISM4/CORE/{C001..C011}/` — 27 files per case
+- Output: `../GrIS/NORCE/{ISM_ID}/{CORE,ESM,PPE}/{counter}/` — 27 files per case
 
 ## Usage
 
 ```bash
-# all 11 runs
-python run_all_CORE.py
+# CORE + ESM (23 runs); two copies in parallel, one per set
+python run_all_CORE-ESM.py --set CORE &
+python run_all_CORE-ESM.py --set ESM &   # see ppe_commands.sh for the trees
 
-# one experiment (both members)
-python run_all_CORE.py --exp historical
-python run_all_CORE.py --exp ctrl
+# one case by counter id, or several
+python run_all_CORE-ESM.py --exp C003 E004
 
-# one CORE case by counter id (C001..C011), or several
-python run_all_CORE.py --exp C003
-python run_all_CORE.py --exp C003 C004
+# PPE: numbered consecutively from P001 (skips still consume a counter)
+python run_all_CORE-ESM.py --set CORE --res 4 --start P116 --ISM_member_id m001 \
+    --forcing_member_id f005 --path_exp <...>_04km_retreat/.../proj --suffix Rlow
 
 # dry run
-python run_all_CORE.py --dryrun
+python run_all_CORE-ESM.py --dryrun
+
+# mass conservation of a produced tree (resolution auto-detected)
+python sweep_masscons.py <dstPath>/GrIS/NORCE/CISM
 
 # offline consistency verification
 python verify_base_topg.py
@@ -138,8 +157,9 @@ calendar width of `time_bnds` (which is 366 d in leap years and would inflate
 the closure error by 366/365).
 
 ```bash
-python verify_masscons.py <case_dir> --res 4    # 8 for PPE cases
-python run_all_CORE.py --run_suffix _Rmed --path_exp <proj> --dstPath <out>
+python verify_masscons.py <case_dir>            # resolution auto-detected
+python verify_masscons.py <case_dir> --res 8    # or force 4 / 8
+python sweep_masscons.py <dstPath>/GrIS/NORCE/CISM
 ```
 
 ## GrIS-specific differences from the AIS processing

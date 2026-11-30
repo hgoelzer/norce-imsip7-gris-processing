@@ -14,8 +14,8 @@ Differences from AIS:
 - output_tavg.nc additionally has melt_rate_tavg (m/yr, frontal melt) and
   gl_flux_tavg (kg/m/s), which are used for lifmassbf and ligroundf
   (zeros in the AIS processing)
-- filePrev logic: historical -> ctrl-proj restart_in.nc; ocx -> OCX
-  restart_in.nc; else -> historical output.nc
+- filePrev logic: historical -> historical_{m}_{r}{suffix}/restart_in.nc;
+  ocx -> its own restart_in.nc; else -> historical output.nc
 """
 
 # Import packages
@@ -69,6 +69,22 @@ parser.add_argument('--path_exp',  default=PATH_EXP,
                     help='Path to the proj run directory')
 parser.add_argument('--dstPath',   default=DST_PATH,
                     help='Base path for output')
+parser.add_argument('--ESM_id',    default=None,
+                    help='ESM id for the file names (set by run_all_CORE-ESM.py)')
+parser.add_argument('--ISM_member_id', default='m001',
+                    help='ISM member id for the file names')
+parser.add_argument('--forcing_member_id', default='f001',
+                    help='Forcing member id for the file names')
+parser.add_argument('--set_id',    default=SET_ID, choices=['CORE', 'ESM'],
+                    help='Experiment set (CORE or ESM; default from config)')
+parser.add_argument('--set_counter', default=None,
+                    help='Override the counter id of the output directory/file names '
+                         '(e.g. P012 for a PPE run)')
+parser.add_argument('--run_dir',   default=None,
+                    help='Full input run directory; overrides the path_exp lookup')
+parser.add_argument('--suffix',    default='',
+                    help='Suffix of the previous-run directory names, for the retreat '
+                         'runs (e.g. Rlow); set by run_all_CORE-ESM.py')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
 parser.add_argument('--run_suffix', default='',
@@ -82,55 +98,89 @@ RCM_num    = args.RCM_num
 path_exp   = args.path_exp
 dstPath    = args.dstPath
 ism_id     = args.ism_id
-run_suffix = args.run_suffix
+set_id     = args.set_id
+# --suffix (wrapper) and --run_suffix (standalone) are the same thing:
+# 'Rlow' or '_Rlow' -> '_Rlow'; '' -> ''
+run_suffix = '_' + args.suffix.strip().lstrip('_') if args.suffix.strip() else ''
+if not run_suffix:
+    run_suffix = args.run_suffix
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
 
 # ----------------------------------------------------------------------
-# Derive ESM_id / ISM_member_id from the ESM ensemble member
+# ----------------------------------------------------------------------
+# ESM_id, ISM_member_id and forcing_member_id come from run_all_CORE-ESM.py
+# (CORE_MAP / ESM_MAP / OCX_ESM). When the script is run on its own, derive
+# them from the ESM_num as before.
 # ----------------------------------------------------------------------
 ESM_map = {
-    'm01': ('CESM2-WACCM', 'm001'),
-    'm02': ('MRI-ESM2-0',  'm002'),
+    'm01': ('CESM2-WACCM',   'm001'),
+    'm02': ('MRI-ESM2-0',    'm001'),
+    'm03': ('ACCESS-CM2',    'm001'),
+    'm04': ('CanESM5',       'm001'),
+    'm05': ('GFDL-ESM4',     'm001'),
+    'm06': ('IPSL-CM6A-LR',  'm001'),
+    'm07': ('MPI-ESM1-2-HR', 'm001'),
 }
-if exp == 'ocx':
-    # OCX doesn't have an ESM; use ERA
-    ESM_id, ISM_member_id = 'ERA', 'm001'
+if args.ESM_id:
+    ESM_id = args.ESM_id
+elif exp == 'ocx':
+    ESM_id = 'ERA5'                       # OCX has no ESM
 elif ESM_num in ESM_map:
-    ESM_id, ISM_member_id = ESM_map[ESM_num]
+    ESM_id = ESM_map[ESM_num][0]
 else:
     sys.exit(f'Error: unknown ESM_num {ESM_num}')
 
-forcing_member_id = 'f001'
+ISM_member_id     = args.ISM_member_id
+forcing_member_id = args.forcing_member_id
 
 # ----------------------------------------------------------------------
-# Experiment lookup: set_counter for the 11 CORE runs
-# (m01/m02 pairs share the same set_counter; ocx is C011)
+# Experiment lookup: set_counter for the CORE (11 runs) and ESM (12 runs) sets
 # The time_range tag in the output filename is derived from the data below.
 # ----------------------------------------------------------------------
-exp_map = {
-    'historical': 'C001',
-    'ssp370':     'C003',
-    'ssp126':     'C005',
-    'ssp585':     'C007',
-    'ctrl':       'C009',
-    'ocx':        'C011',
-}
-if exp in exp_map:
+if set_id == 'CORE':
+    exp_map = {
+        'historical': 'C001',
+        'ssp370':     'C003',
+        'ssp126':     'C005',
+        'ssp585':     'C007',
+        'ctrl':       'C009',
+        'ocx':        'C011',
+    }
+    if exp not in exp_map:
+        sys.exit(f'Error: unknown CORE experiment {exp}')
     set_counter_base = exp_map[exp]
-else:
-    sys.exit(f'Error: unknown experiment {exp}')
 
-# m01/m02 runs get consecutive set_counters (e.g. ssp126 -> C005/C006)
-if exp == 'ocx':
-    set_counter = set_counter_base
-elif ESM_num == 'm01':
-    set_counter = set_counter_base
-elif ESM_num == 'm02':
-    set_counter = 'C%03d' % (int(set_counter_base[1:]) + 1)
+    # m01/m02 runs get consecutive set_counters (e.g. ssp126 -> C005/C006)
+    if exp == 'ocx' or ESM_num == 'm01':
+        set_counter = set_counter_base
+    elif ESM_num == 'm02':
+        set_counter = 'C%03d' % (int(set_counter_base[1:]) + 1)
+    else:
+        sys.exit(f'Error: unknown CORE ESM_num {ESM_num}')
+
+elif set_id == 'ESM':
+    # ESM: E001..E012
+    #   ssp534-over m01, m02 -> E001, E002
+    #   historical  m03..m07 -> E003, E005, E007, E009, E011
+    #   ssp370      m03..m07 -> E004, E006, E008, E010, E012
+    ESM_n = int(ESM_num[1:])
+    if exp == 'ssp534-over' and ESM_num in ['m01', 'm02']:
+        set_counter = 'E%03d' % ESM_n
+    elif exp == 'historical' and ESM_n >= 3:
+        set_counter = 'E%03d' % (3 + 2*(ESM_n - 3))
+    elif exp == 'ssp370' and ESM_n >= 3:
+        set_counter = 'E%03d' % (4 + 2*(ESM_n - 3))
+    else:
+        sys.exit(f'Error: unknown ESM experiment {exp} for ESM_num {ESM_num}')
+
 else:
-    sys.exit(f'Error: unknown ESM_num {ESM_num}')
+    sys.exit(f'Error: unknown set_id {set_id}')
+
+# Explicit counter (e.g. PPE counters P001, P002, ...) replaces the C/E lookup
+if args.set_counter:
+    set_counter = args.set_counter
 
 # ----------------------------------------------------------------------
 # Input run directory mapping (GrIS proj directory layout):
@@ -146,11 +196,12 @@ run_dir_map = {
     'ssp370':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f70",
     'ssp126':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f26",
     'ssp585':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f85",
+    'ssp534-over': f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f34",
     'ctrl':       f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}",
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = run_dir_map[exp] + run_suffix
+    run_dir = args.run_dir or (run_dir_map[exp] + run_suffix)
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 
@@ -185,7 +236,9 @@ nameCISM = ['basal_mbal_flux_tavg*f_ground', 'zeros (no floating ice)']
 # ----------------------------------------------------------------------
 # Output directory
 # ----------------------------------------------------------------------
-dstDir = f"{dstPath}/{domain_id}/{source_id}/{ism_id}/{set_id}/{set_counter}/"
+# Output folder: CORE (C001..), ESM (E001..) or PPE (P001..), by the counter id
+set_dir = 'PPE' if set_counter.startswith('P') else set_id
+dstDir = f"{dstPath}/{domain_id}/{source_id}/{ism_id}/{set_dir}/{set_counter}/"
 
 if os.path.isdir(dstDir):
     print("The output directory already exists")
@@ -285,7 +338,8 @@ print('time_range =', time_range)
 # readListPrevExptString = [ 'licalvf', 'dlithkdt',  'acabf']
 if exp in ['historical']:
     # Need to read in the last time slice of the spin-up
-    filePrev = f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}{run_suffix}/restart_in.nc"
+    # historical restarts from the spin-up restart_in.nc of the same run set
+    filePrev = f"{path_exp}/historical_{ESM_num}_{RCM_num}{run_suffix}/restart_in.nc"
 
 elif exp == 'ocx':
     # OCX is a standalone run with no historical predecessor;

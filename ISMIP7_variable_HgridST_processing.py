@@ -57,18 +57,27 @@ fill_value = netCDF4.default_fillvals['f4']
 # Command line arguments (defaults reproduce the previous hard-coded run)
 # ----------------------------------------------------------------------
 parser = argparse.ArgumentParser(description='ISMIP7 GrIS Hgrid state variable processing (Hgrid ST)')
-parser.add_argument('--exp',       default='ssp585', help='Experiment name (e.g. historical, ssp126, ssp370, ssp585, ctrl, ocx)')
-parser.add_argument('--ESM_num',   default='m01',    help='ESM ensemble member (m01, m02); ocx run uses r01 only')
+parser.add_argument('--exp',       default='ssp585', help='Experiment name (e.g. historical, ssp126, ssp370, ssp585, ssp534-over, ctrl, ocx)')
+parser.add_argument('--ESM_num',   default='m01',    help='ESM ensemble member (m01..m07); ocx run uses r01 only')
 parser.add_argument('--RCM_num',   default='r01',    help='RCM/ISM configuration number')
 parser.add_argument('--path_exp',  default=PATH_EXP,
                     help='Path to the proj run directory')
 parser.add_argument('--dstPath',   default=DST_PATH,
                     help='Base path for output')
+parser.add_argument('--ESM_id',    required=True, help='ESM id for the file names (set in run_all_CORE-ESM.py)')
+parser.add_argument('--ISM_member_id',     default='m001', help='ISM member id for the file names')
+parser.add_argument('--forcing_member_id', default='f001', help='Forcing member id for the file names')
+parser.add_argument('--set_id',    default=SET_ID, choices=['CORE', 'ESM'],
+                    help='Experiment set (CORE or ESM; default from config)')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
-parser.add_argument('--run_suffix', default='',
-                    help='Suffix of the input run directories, e.g. _Rmed for the retreat '
-                         'ensemble (input dir = run_dir_map entry + suffix)')
+parser.add_argument('--set_counter', default=None,
+                    help='Override the counter id of the output directory/file names '
+                         '(e.g. P012 for a PPE run); set by run_all_CORE-ESM.py --start. '
+                         'Default: C001..C011 / E001..E012 from the experiment lookup')
+parser.add_argument('--run_dir', default=None,
+                    help='Full input run directory; set by run_all_CORE-ESM.py. '
+                         'Default: built from --path_exp, --exp, --ESM_num and --RCM_num')
 args = parser.parse_args()
 
 exp      = args.exp
@@ -76,56 +85,70 @@ ESM_num  = args.ESM_num
 RCM_num  = args.RCM_num
 path_exp = args.path_exp
 dstPath  = args.dstPath
-ism_id     = args.ism_id
-run_suffix = args.run_suffix
+ism_id   = args.ism_id
+set_id   = args.set_id
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
 
 # ----------------------------------------------------------------------
-# Derive ESM_id / ISM_member_id from the ESM ensemble member
+# ESM_id, ISM_member_id and forcing_member_id are set in run_all_CORE-ESM.py
+# (ESM_MAP, OCX_ESM, FORCING_MEMBER_ID) and passed on the command line.
 # ----------------------------------------------------------------------
-ESM_map = {
-    'm01': ('CESM2-WACCM', 'm001'),
-    'm02': ('MRI-ESM2-0',  'm002'),
-}
-if exp == 'ocx':
-    # OCX doesn't have an ESM; use ERA
-    ESM_id, ISM_member_id = 'ERA', 'm001'
-elif ESM_num in ESM_map:
-    ESM_id, ISM_member_id = ESM_map[ESM_num]
-else:
-    sys.exit(f'Error: unknown ESM_num {ESM_num}')
-
-forcing_member_id = 'f001'
+ESM_id            = args.ESM_id
+ISM_member_id     = args.ISM_member_id
+forcing_member_id = args.forcing_member_id
 
 # ----------------------------------------------------------------------
-# Experiment lookup: set_counter for the 11 CORE runs
-# (m01/m02 pairs share the same set_counter; ocx is C011)
+# Experiment lookup: set_counter for the CORE (11 runs) and ESM (12 runs) sets
 # The time_range tag in the output filename is derived from the data below.
 # ----------------------------------------------------------------------
-exp_map = {
-    'historical': 'C001',
-    'ssp370':     'C003',
-    'ssp126':     'C005',
-    'ssp585':     'C007',
-    'ctrl':       'C009',
-    'ocx':        'C011',
-}
-if exp in exp_map:
-    set_counter_base = exp_map[exp]
-else:
-    sys.exit(f'Error: unknown experiment {exp}')
+if set_id == 'CORE':
+    # CORE: C001..C011 (m01/m02 pairs get consecutive set_counters, ocx is C011)
+    exp_map = {
+        'historical': 'C001',
+        'ssp370':     'C003',
+        'ssp126':     'C005',
+        'ssp585':     'C007',
+        'ctrl':       'C009',
+        'ocx':        'C011',
+    }
+    if exp in exp_map:
+        set_counter_base = exp_map[exp]
+    else:
+        sys.exit(f'Error: unknown CORE experiment {exp}')
 
-# m01/m02 runs get consecutive set_counters (e.g. ssp126 -> C005/C006)
-if exp == 'ocx':
-    set_counter = set_counter_base
-elif ESM_num == 'm01':
-    set_counter = set_counter_base
-elif ESM_num == 'm02':
-    set_counter = 'C%03d' % (int(set_counter_base[1:]) + 1)
+    # m01/m02 runs get consecutive set_counters (e.g. ssp126 -> C005/C006)
+    if exp == 'ocx':
+        set_counter = set_counter_base
+    elif ESM_num == 'm01':
+        set_counter = set_counter_base
+    elif ESM_num == 'm02':
+        set_counter = 'C%03d' % (int(set_counter_base[1:]) + 1)
+    else:
+        sys.exit(f'Error: unknown CORE ESM_num {ESM_num}')
+
+elif set_id == 'ESM':
+    # ESM: E001..E012
+    #   ssp534-over m01, m02 -> E001, E002
+    #   historical  m03..m07 -> E003, E005, E007, E009, E011
+    #   ssp370      m03..m07 -> E004, E006, E008, E010, E012
+    ESM_n = int(ESM_num[1:])
+    if exp == 'ssp534-over' and ESM_num in ['m01', 'm02']:
+        set_counter = 'E%03d' % ESM_n
+    elif exp == 'historical' and ESM_n >= 3:
+        set_counter = 'E%03d' % (3 + 2*(ESM_n - 3))
+    elif exp == 'ssp370' and ESM_n >= 3:
+        set_counter = 'E%03d' % (4 + 2*(ESM_n - 3))
+    else:
+        sys.exit(f'Error: unknown ESM experiment {exp} for ESM_num {ESM_num}')
+
 else:
-    sys.exit(f'Error: unknown ESM_num {ESM_num}')
+    sys.exit(f'Error: unknown set_id {set_id}')
+
+# Explicit counter (e.g. PPE counters P001, P002, ...) replaces the C/E lookup above
+if args.set_counter:
+    set_counter = args.set_counter
 
 # ----------------------------------------------------------------------
 # Input run directory mapping (GrIS proj directory layout):
@@ -133,6 +156,7 @@ else:
 #   ssp370     -> greenland_04km_v01_{m}_{r}_f70
 #   ssp126     -> greenland_04km_v01_{m}_{r}_f26
 #   ssp585     -> greenland_04km_v01_{m}_{r}_f85
+#   ssp534-over -> greenland_04km_v01_{m}_{r}_f34 (ESM set only)
 #   ctrl       -> ctrl-proj_{m}_{r}
 #   ocx        -> OCX (uppercase, no _{ESM_num}_{RCM_num} suffix)
 # ----------------------------------------------------------------------
@@ -141,11 +165,12 @@ run_dir_map = {
     'ssp370':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f70",
     'ssp126':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f26",
     'ssp585':     f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f85",
+    'ssp534-over': f"{path_exp}/greenland_04km_v01_{ESM_num}_{RCM_num}_f34",
     'ctrl':       f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}",
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = run_dir_map[exp] + run_suffix
+    run_dir = args.run_dir or run_dir_map[exp]
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 
@@ -159,7 +184,9 @@ fieldST = ['lithk', 'orog', 'topg', 'base', 'sftgif', 'sftgrf', 'sftflf']
 # ----------------------------------------------------------------------
 # Output directory
 # ----------------------------------------------------------------------
-dstDir = f"{dstPath}/{domain_id}/{source_id}/{ism_id}/{set_id}/{set_counter}/"
+# Output folder: CORE (C001..), ESM (E001..) or PPE (P001..), by the counter id
+set_dir = 'PPE' if set_counter.startswith('P') else set_id
+dstDir = f"{dstPath}/{domain_id}/{source_id}/{ism_id}/{set_dir}/{set_counter}/"
 
 if os.path.isdir(dstDir):
     print("The output directory already exists")
