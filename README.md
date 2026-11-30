@@ -118,7 +118,7 @@ python run_all_CORE-ESM.py --dryrun
 python sweep_masscons.py <dstPath>/GrIS/NORCE/CISM
 
 # offline consistency verification
-python verify_base_topg.py
+python verify_base_topg.py [CORE_dir]   # default: the delivered tree
 ```
 
 ## Mass conservation (`hgoelzer/masscon-fix`)
