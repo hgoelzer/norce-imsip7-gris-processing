@@ -56,6 +56,10 @@ def load(case_dir):
             tb = np.array(d['time_bnds'][:], dtype='f8')
         return tb
 
+    def stamps(name):
+        with Dataset(ncs[name]) as d:
+            return np.array(d['time'][:], dtype='f8')
+
     lithk = var('lithk')
     flux = (var('acabf') + var('libmassbfgr') + var('licalvf')
             + var('lifmassbf'))
@@ -63,46 +67,71 @@ def load(case_dir):
                ('lim', 'tendacabf', 'tendlibmassbfgr', 'tendlicalvf',
                 'tendlifmassbf')}
     tb = bounds()
-    dt = (tb[:, 1] - tb[:, 0]) * 86400.0          # days -> s
-    return lithk, flux, scalars, dt, float(tb[0, 0])
+    # CISM integrates its mass fluxes with 365-day years (sPerY = 31536000 s),
+    # while time_bnds follows the calendar (365 or 366 days). Using the
+    # calendar width would inflate leap-year terms by 366/365 and accumulate
+    # a drift over long runs; use the model's year length, which is the
+    # convention the flux files themselves were built with.
+    dt = np.full(tb.shape[0], 365.0) * 86400.0    # s, one nominal year
+    # State stamps (Jan 1 of the closing year) vs flux bounds: each flux
+    # slice closes at its time_bnds[:,1]. Aligning on the closing stamp makes
+    # the check independent of how many slices each file happens to hold.
+    return lithk, flux, scalars, dt, stamps('lithk'), stamps('lim'), tb
 
 
 def check(case_dir, res, verbose=False):
-    lithk, flux, sc, dt, t0_day = load(case_dir)
+    lithk, flux, sc, dt, t_st_lithk, t_st_lim, tb = load(case_dir)
     nt, ny, nx = lithk.shape
     A = (float(res)*1000.0)**2          # km -> m, A = res^2
 
-    dmass_2d = np.diff(np.sum(lithk*A*rhoi, axis=(1, 2))) / GT     # Gt
-    flux_2d = np.sum(flux*A*dt[:, None, None], axis=(1, 2)) / GT  # Gt
-    # lithk/lim are end-of-year snapshots stamped Jan 1 of the *following*
-    # calendar year (state[t] = 1961+t), i.e. state[t] closes nominal year
-    # 1960+t. The flux files start one year earlier: bounds[t] = [1960+t,
-    # 1961+t], so flux[t] is the interval ENDING at state[t+1]. Therefore
-    # diff(state)[t] == flux[t+1], and flux[0] (= the year before the first
-    # written state) has no counterpart and is dropped.
-    n = min(dmass_2d.size, flux_2d.size - 1)
-    resid_2d = dmass_2d[:n] - flux_2d[1:1 + n]
-
-    dmass_sc = np.diff(sc['lim']) / GT
+    mass_2d = np.sum(lithk*A*rhoi, axis=(1, 2)) / GT
+    flux_2d = np.sum(flux*A*dt[:, None, None], axis=(1, 2)) / GT
+    mass_sc = sc['lim'] / GT
     flux_sc = ((sc['tendacabf'] + sc['tendlibmassbfgr'] + sc['tendlicalvf']
                 + sc['tendlifmassbf'])*dt) / GT
-    resid_sc = dmass_sc[:n] - flux_sc[1:1 + n]
 
-    interior = resid_2d[1:-1]      # skip dilution-corrected year 1 and last slice
+    # Align state increments with the flux slice that CLOSES at the same stamp
+    # (time_bnds[:,1] for fluxes, time for the Jan 1 state stamps). This is
+    # robust whether the state files start one year later than the fluxes
+    # (OCX) or at the same year (projections).
+    close = tb[:, 1]
+
+    # Build per-interval increments indexed like the flux slices.
+    def aligned(state_vals, stamps):
+        idx = {round(s): i for i, s in enumerate(stamps)}
+        dm = np.full(close.size, np.nan)
+        for j, st in enumerate(stamps[1:], start=1):
+            k = idx.get(round(st))
+            if k is None or k == 0:
+                continue
+            m = close == st
+            if not m.any():
+                continue
+            dm[np.argmax(m)] = state_vals[k] - state_vals[k - 1]
+        return dm
+
+    dm_2d = aligned(mass_2d, t_st_lithk)
+    dm_sc = aligned(mass_sc, t_st_lim)
+    ok = ~np.isnan(dm_2d) & ~np.isnan(dm_sc)
+    resid_2d = (dm_2d - flux_2d)[ok]
+    resid_sc = (dm_sc - flux_sc)[ok]
+
+    # Verdict excludes the first and last comparable interval.
+    interior = resid_2d[1:-1]
     passed = bool(interior.size and np.max(np.abs(interior)) <= TOL)
 
     print(f'case   : {case_dir}')
     print(f'grid   : nt={nt} ny={ny} nx={nx}  res={res} km  A={A:.3g} m2')
-    print(f'period : {t0_day:.0f}..{t0_day + (nt-1):.0f} days since 1850')
-    print(f'{"year":>8} {"dMass(2D)":>12} {"flux(2D)":>12} {"resid2D":>10} '
+    print(f'period : {close[0]:.0f}..{close[-1]:.0f} days since 1850')
+    print(f'{"interval":>8} {"dMass(2D)":>12} {"flux(2D)":>12} {"resid2D":>10} '
           f'{"residScal":>11}')
-    for t in range(resid_2d.size):
-        tag = ' (first)' if t == 0 else ' (last)' if t == resid_2d.size-1 else ''
-        print(f'{t+1:8d} {dmass_2d[t]:12.3f} {flux_2d[t]:12.3f} '
-              f'{resid_2d[t]:10.3f} {resid_sc[t]:11.3f}{tag}')
+    sel = np.where(ok)[0]
+    for n_, t in enumerate(sel):
+        tag = ' (first)' if n_ == 0 else ' (last)' if n_ == sel.size-1 else ''
+        print(f'{close[t]:8.0f} {dm_2d[t]:12.3f} {flux_2d[t]:12.3f} '
+              f'{resid_2d[n_]:10.3f} {resid_sc[n_]:11.3f}{tag}')
     if verbose:
-        print('\nfirst/last slice step counts are implied by tstep_count;')
-        print('only interior years count towards the verdict.')
+        print('\nfirst/last interval are reported but excluded from the verdict.')
     print(f'\ninterior |resid2D| max  = {np.max(np.abs(interior)):.3f} Gt/yr')
     print(f'interior |resid2D| mean = {np.mean(np.abs(interior)):.3f} Gt/yr')
     print(f'first slice residual     = {resid_2d[0]:+.3f} Gt '
