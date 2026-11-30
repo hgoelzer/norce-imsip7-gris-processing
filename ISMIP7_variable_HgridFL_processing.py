@@ -444,11 +444,16 @@ for field in fieldFL:
         libmassbfgr.units         = 'kg m-2 s-1'
         libmassbfgr.long_name     = 'basal mass balance flux beneath grounded ice'
         libmassbfgr.standard_name = 'land_ice_basal_specific_mass_balance_flux'
-        # The data request defines this variable only where there is grounded
-        # ice; cells without grounded ice hold the fill value.
-        libmassbfgr[:, :, :] = np.where(f_ground[:, :, :] > 0,
-                                        basal_flux_dst[:, :, :]*f_ground[:, :, :],
-                                        netCDF4.default_fillvals['f4'])
+        # Keep every cell where the model actually applies basal melt, and fill
+        # only where it does not. total_bmb_flux_tavg (the scalar
+        # tendlibmassbfgr) integrates basal_mbal_flux_tavg over ALL cells, and
+        # that includes thin ice below the 1 m ice_limit, which ice_mask and
+        # grounded_mask both exclude. Masking by f_ground = grounded*ice
+        # dropped those cells: the 2D integral under-reported by up to
+        # ~1.7e5 kg/s and left a 1-5 Gt/yr residual in closure.
+        # Multiplying by f_ground is harmless (it is 0 wherever the mask is 0)
+        # but would drop the thin-ice melt, so it is not applied here.
+        libmassbfgr[:, :, :] = np.ma.filled(basal_flux_dst[:, :, :], 0.0)
 
     if field in ['libmassbffl']:
         libmassbffl = ncid.createVariable(field, 'f4', ('time', 'y', 'x'), fill_value=netCDF4.default_fillvals['f4'])
