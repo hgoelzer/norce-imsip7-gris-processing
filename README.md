@@ -124,6 +124,11 @@ The **last** written slice is a single-step mean (upstream cumulator boundary
 effect) and is kept as requested (submission period unchanged); its residual
 is reported by `verify_masscons.py` and is not part of the verdict.
 
+Integration convention: CISM's fluxes are means over **365-day years**
+(`31536000 s`). `verify_masscons.py` integrates with that, not with the
+calendar width of `time_bnds` (which is 366 d in leap years and would inflate
+the closure error by 366/365).
+
 ```bash
 python verify_masscons.py <case_dir> --res 4    # 8 for PPE cases
 python run_all_CORE.py --run_suffix _Rmed --path_exp <proj> --dstPath <out>
