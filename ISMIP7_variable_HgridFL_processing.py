@@ -71,14 +71,18 @@ parser.add_argument('--dstPath',   default=DST_PATH,
                     help='Base path for output')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
+parser.add_argument('--run_suffix', default='',
+                    help='Suffix of the input run directories, e.g. _Rmed for the retreat '
+                         'ensemble (input dir = run_dir_map entry + suffix)')
 args = parser.parse_args()
 
-exp      = args.exp
-ESM_num  = args.ESM_num
-RCM_num  = args.RCM_num
-path_exp = args.path_exp
-dstPath  = args.dstPath
-ism_id   = args.ism_id
+exp        = args.exp
+ESM_num    = args.ESM_num
+RCM_num    = args.RCM_num
+path_exp   = args.path_exp
+dstPath    = args.dstPath
+ism_id     = args.ism_id
+run_suffix = args.run_suffix
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
@@ -146,7 +150,7 @@ run_dir_map = {
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = run_dir_map[exp]
+    run_dir = run_dir_map[exp] + run_suffix
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 
@@ -211,7 +215,7 @@ y_dst = nidsrc['y1'][:]
 # axis as output.nc). netCDF4 applies the packing scale_factor of the
 # flux variables automatically on read, so acab arrives in m/yr ice and
 # dthck_dt in m/yr -- do NOT disable auto scaling.
-acab_dst    = nidsrc['acab'][:, :, :]
+acab_dst    = nidsrc['acab'][:, :, :]          # kept only for reference
 dthckdt_dst = nidsrc['dthck_dt'][:, :, :]
 
 nidsrc.close()
@@ -236,6 +240,7 @@ f_ground = grounded_mask*ice_mask
 
 # The time-mean flux variables are written to a separate output_tavg.nc file
 nidtavg = Dataset(f"{run_dir}/output_tavg.nc", 'r')
+sfc_flux_dst     = nidtavg['sfc_mbal_flux_tavg'][:, :, :]    # kg/m2/s, annual mean
 basal_flux_dst   = nidtavg['basal_mbal_flux_tavg'][:, :, :]
 calving_flux_dst = nidtavg['calving_flux_tavg'][:, :, :]
 gl_flux_dst      = nidtavg['gl_flux_tavg'][:, :, :]
@@ -249,6 +254,26 @@ ny = len(y_dst)
 
 print(f"nt={nt}, ny={ny}, nx={nx}")
 
+# ----------------------------------------------------------------------
+# First-slice dilution correction (mass consistency)
+# ----------------------------------------------------------------------
+# Same mechanism as in the scalar script: the first written _tavg slice is
+# nsteps/(nsteps+1) of its true mean (6/7 at 4 km, 2/3 at 8 km) because the
+# hybrid-restart initial glide_io_writeall adds one increment to total_time.
+# tstep_count[0] = nc0 steps in slice 0, so its true window is nc0+1 steps
+# and the correction factor is (nc0+1)/nc0. Only tavg-derived 2D fields are
+# corrected; dlithkdt comes from output.nc snapshots and is left alone.
+with Dataset(f"{run_dir}/scalars.nc", 'r') as _sc:
+    nc0 = int(_sc['tstep_count'][0])
+dilution_fix = (nc0 + 1.0)/nc0 if nc0 > 0 else 1.0
+print(f"nc0={nc0} first-slice dilution fix={dilution_fix:.6f}")
+
+sfc_flux_dst[0]     = sfc_flux_dst[0]*dilution_fix
+basal_flux_dst[0]   = basal_flux_dst[0]*dilution_fix
+calving_flux_dst[0] = calving_flux_dst[0]*dilution_fix
+melt_rate_dst[0]    = melt_rate_dst[0]*dilution_fix
+gl_flux_dst[0]      = gl_flux_dst[0]*dilution_fix
+
 # The time_range tag in the output filename is derived from the data:
 # entry t (CISM year time_dst[t]) covers nominal year time_dst[t]-1, so the
 # first/last nominal years are time_dst[0]-1 / time_dst[-1]-1. It therefore
@@ -260,16 +285,16 @@ print('time_range =', time_range)
 # readListPrevExptString = [ 'licalvf', 'dlithkdt',  'acabf']
 if exp in ['historical']:
     # Need to read in the last time slice of the spin-up
-    filePrev = f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}/restart_in.nc"
+    filePrev = f"{path_exp}/ctrl-proj_{ESM_num}_{RCM_num}{run_suffix}/restart_in.nc"
 
 elif exp == 'ocx':
     # OCX is a standalone run with no historical predecessor;
     # use its own spin-up restart like the historical run does
-    filePrev = f"{path_exp}/OCX/restart_in.nc"
+    filePrev = f"{run_dir}/restart_in.nc"
 
 else:
     # Need to read the last time slice of the historical
-    filePrev = f"{path_exp}/historical_{ESM_num}_{RCM_num}/output.nc"
+    filePrev = f"{path_exp}/historical_{ESM_num}_{RCM_num}{run_suffix}/output.nc"
 
 try:
     nidprev = Dataset(filePrev, 'r')
@@ -350,9 +375,12 @@ for field in fieldFL:
         acabf.units         = 'kg m-2 s-1'
         acabf.long_name     = 'surface mass balance flux'
         acabf.standard_name = 'land_ice_surface_specific_mass_balance_flux'
-        # GrIS acab is in meter/year ice (packed; auto-scaled on read) ->
-        # convert to kg m-2 s-1 with the ice density.
-        acabf[:, :, :] = acab_dst[:, :, :]*rhoi/sPerY
+        # Mass-consistency: use the year-mean APPLIED SMB flux (kg m-2 s-1)
+        # rather than the end-of-year `acab` snapshot. sfc_mbal_flux_tavg is
+        # the applied flux that integrates exactly to the thickness change
+        # (no SMB on ice-free ocean, melt-out capping), so acabf + libmassbfgr
+        # + licalvf + lifmassbf closes the mass budget.
+        acabf[:, :, :] = np.ma.filled(sfc_flux_dst[:, :, :], 0.0)
 
     if field in ['libmassbfgr']:
         libmassbfgr = ncid.createVariable(field, 'f4', ('time', 'y', 'x'), fill_value=netCDF4.default_fillvals['f4'])
@@ -394,19 +422,29 @@ for field in fieldFL:
         licalvf.units         = 'kg m-2 s-1'
         licalvf.long_name     = 'calving flux'
         licalvf.standard_name = 'land_ice_specific_mass_flux_due_to_calving'
-        # Temporary fix for positive values
-        licalvf[:, :, :] = np.where(calving_flux_dst[:, :, :] > 0, 0, calving_flux_dst[:, :, :])
+        # Mass-consistency: calving_flux_tavg contains float-kill + cliff calving
+        # + frontal melt (calving_thck += melt_thck). Move frontal melt OUT of
+        # calving and carry it in lifmassbf instead, so
+        # licalvf + lifmassbf == calving_flux_tavg exactly (no double count and
+        # no positive residue). Clamp any float32 positive residue to 0.
+        licalvf[:, :, :] = np.ma.filled(
+            np.minimum(calving_flux_dst[:, :, :] +
+                       rhoi*melt_rate_dst[:, :, :]/sPerY, 0.0), 0.0)
 
     if field in ['lifmassbf']:
         lifmassbf = ncid.createVariable(field, 'f4', ('time', 'y', 'x'), fill_value=netCDF4.default_fillvals['f4'])
         lifmassbf.units         = 'kg m-2 s-1'
         lifmassbf.long_name     = 'loss of ice mass resulting from ice front melting'
         lifmassbf.standard_name = 'land_ice_specific_mass_flux_due_to_ice_front_melting'
-        # GrIS melt_rate_tavg (frontal melt) is in meter/year (unpacked) ->
-        # convert to kg m-2 s-1 with the ice density.
+        # Front melt, negative = loss (kg m-2 s-1). melt_rate_tavg is m/yr ice,
+        # positive for melt, so the flux is -rhoi*melt_rate/sPerY. This is the
+        # melt term that was moved out of licalvf, so licalvf + lifmassbf is
+        # exactly calving_flux_tavg; signed consistently with the tendency
+        # scalar tendlifmassbf.
         # The data request does not permit missing values in this variable:
         # any masked/fill cells (e.g. where there is no ice) are set to 0.
-        lifmassbf[:, :, :] = np.ma.filled(melt_rate_dst[:, :, :]*rhoi/sPerY, 0.0)
+        lifmassbf[:, :, :] = np.ma.filled(
+            -rhoi*melt_rate_dst[:, :, :]/sPerY, 0.0)
 
 
     if field in ['ligroundf']:

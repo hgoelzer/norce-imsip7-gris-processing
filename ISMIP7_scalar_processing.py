@@ -56,14 +56,22 @@ parser.add_argument('--dstPath',   default=DST_PATH,
                     help='Base path for output')
 parser.add_argument('--ism_id',    default=ISM_ID,
                     help='ISM model ID for the output path/file names (default from config)')
+parser.add_argument('--run_suffix', default='',
+                    help='Suffix of the input run directories, e.g. _Rmed for the retreat '
+                         'ensemble (input dir = run_dir_map entry + suffix)')
+parser.add_argument('--lim_from_imass', action='store_true',
+                    help='Use scalars.nc:imass for lim instead of the default '
+                         'Sum(lithk)*A*rhoi derived from the 2D thickness')
 args = parser.parse_args()
 
-exp      = args.exp
-ESM_num  = args.ESM_num
-RCM_num  = args.RCM_num
-path_exp = args.path_exp
-dstPath  = args.dstPath
-ism_id   = args.ism_id
+exp        = args.exp
+ESM_num    = args.ESM_num
+RCM_num    = args.RCM_num
+path_exp   = args.path_exp
+dstPath    = args.dstPath
+ism_id     = args.ism_id
+run_suffix = args.run_suffix
+lim_from_imass = args.lim_from_imass
 
 # exp is the data-request experiment name used in the output file names
 # ('ctrl', not the input directory name 'ctrl-proj'; see run_dir_map).
@@ -131,7 +139,7 @@ run_dir_map = {
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = run_dir_map[exp]
+    run_dir = run_dir_map[exp] + run_suffix
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 
@@ -183,19 +191,88 @@ try:
     time_range = f"{int(timeS[0])-1}-{int(timeS[-1])-1}"
     print('time_range =', time_range)
 
-    tsmbfc  = cismfilescalar.variables['total_smb_flux'][:]      # total surface mass balance flux (kg.s^-1)
-    tbmbfc  = cismfilescalar.variables['total_bmb_flux'][:]      # total basal mass balance flux (kg.s^-1)
-    tcalfc  = cismfilescalar.variables['total_calving_flux'][:]  # total calving mass balance flux (kg.s^-1)
-    tglfc   = cismfilescalar.variables['total_gl_flux'][:]       # total grounding line flux (kg.s^-1)
-    # total_bmlt_float and total_latmelt_flux are not available in the GrIS
-    # output. The GrIS has no floating ice (floating_mask is all zero), so:
-    #  - all basal melt happens under grounded ice -> tendlibmassbfgr gets
-    #    the full total_bmb_flux and tendlibmassbffl is zeros;
-    #  - tendlifmassbf (ice front melting) is zeros.
+    # Mass-consistency: the tendencies must be the YEAR-MEANS that integrate
+    # to the state change, not the instantaneous end-of-year snapshots. Use
+    # the *_tavg scalars (time-weighted means of the per-step log values),
+    # which are the exact spatial integrals of the *_tavg 2D fields.
+    tsmbfc  = cismfilescalar.variables['total_smb_flux_tavg'][:]      # SMB flux, annual mean (kg.s^-1)
+    tbmbfc  = cismfilescalar.variables['total_bmb_flux_tavg'][:]      # BMB flux, annual mean (kg.s^-1)
+    tcalfc  = cismfilescalar.variables['total_calving_flux_tavg'][:]  # calving flux, annual mean (kg.s^-1)
+    tglfc   = cismfilescalar.variables['total_gl_flux_tavg'][:]       # grounding line flux, annual mean (kg.s^-1)
+    # Frontal melt lives inside the calving bucket (calving_thck += melt_thck).
+    # To split it out without double counting, take the frontal-melt term from
+    # the 2D melt_rate_tavg (m/yr ice) and subtract it from the calving scalar:
+    #   tendlicalvf   = total_calving_flux_tavg - tendlifmassbf
+    #   tendlifmassbf = -rhoi*sum(melt_rate_tavg)*A/sPerY  (kg/s, loss < 0)
+    # GrIS has no floating ice (floating_mask all zero), so all basal melt is
+    # under grounded ice -> tendlibmassbfgr gets the full total_bmb_flux and
+    # tendlibmassbffl stays zero.
     tbmltfc = np.zeros_like(tcalfc)     # zeros - no floating ice in GrIS
-    tlatmeltfc = np.zeros_like(tcalfc)  # zeros - not available in GrIS output
 except Exception:
     sys.exit('Error: The output file is missing needed scalar(s).')
+
+# Frontal-melt scalar from the 2D annual-mean melt_rate_tavg (m/yr ice).
+# scalars.nc carries no grid/area, so derive the cell area A from the identity
+# total_smb_flux_tavg == sum(sfc_mbal_flux_tavg)*A on a clean (non-first)
+# slice of output_tavg.nc. melt_rate_tavg is a rate over the same grid, so the
+# same A converts it to a kg/s scalar (melt_rate is positive for melt -> loss).
+rhoi = 917.0
+sPerY_scalar = 31536000.
+_run_dir_scalar = os.path.dirname(fileScalar)
+try:
+    with Dataset(f'{_run_dir_scalar}/output_tavg.nc', 'r') as _t:
+        _smb2d_ = np.array(_t['sfc_mbal_flux_tavg'][:], dtype='f8')
+        _melt2d = np.array(_t['melt_rate_tavg'][:], dtype='f8')
+    _i = 2 if nt > 3 else nt - 1
+    # total_smb_flux_tavg [kg/s] = sum(sfc_mbal_flux_tavg) * A   ->  A in m^2
+    _A = abs(float(tsmbfc[_i])) / float(np.sum(_smb2d_[_i]))
+    if not 1e6 < _A < 1e9:
+        sys.exit(f'Error: derived cell area {_A:.4g} m2 is implausible')
+    tlatmeltfc = -rhoi*np.sum(_melt2d, axis=(1, 2), dtype='f8')*_A/sPerY_scalar
+except Exception:
+    sys.exit('Error: cannot derive grid area for the frontal-melt scalar '
+             f'(missing {_run_dir_scalar}/output_tavg.nc?)')
+
+# ----------------------------------------------------------------------
+# lim from the 2D thickness: lim[t] = Sum(lithk[t]) * A * rhoi
+# ----------------------------------------------------------------------
+# lithk is exactly thk from output.nc (HG grid, 4 km: 721x421), so the derived
+# scalar is consistent with the 2D state by construction. A is the same cell
+# area calibrated above; rhoi is the ice density used for the fluxes.
+try:
+    with Dataset(f'{_run_dir_scalar}/output.nc', 'r') as _o:
+        _thk = np.ma.filled(_o['thk'][:].astype('f8'), 0.0)
+    lithk_massc = np.sum(_thk, axis=(1, 2))*_A*rhoi
+except Exception:
+    sys.exit('Error: cannot read thk for the lithk-derived lim '
+             f'(missing {_run_dir_scalar}/output.nc?)')
+
+
+# ----------------------------------------------------------------------
+# First-slice dilution correction (mass consistency)
+# ----------------------------------------------------------------------
+# With a hybrid restart CISM calls an initial glide_io_writeall, whose
+# avg_accumulate runs before the write-interval check: the FIRST written
+# _tavg slice covers nsteps+1 increments but is divided by only nsteps,
+# i.e. it is nsteps/(nsteps+1) of its true mean (6/7 at 4 km, 2/3 at 8 km).
+# tstep_count[t] holds the cumulative number of steps at slice t, so the
+# first slice's step count is nc0 and the correction factor is (nc0+1)/nc0.
+# Applied to every tavg-derived tendency; lim/limnsw/areas are snapshots and
+# dlithkdt comes from output.nc, so neither is touched.
+nc0 = int(cismfilescalar.variables['tstep_count'][0])
+dilution_fix = (nc0 + 1.0)/nc0 if nc0 > 0 else 1.0
+print(f'nc0={nc0} first-slice dilution fix={dilution_fix:.6f}')
+
+def undilute(a):
+    a = np.array(a, dtype='f8')
+    a[0] *= dilution_fix
+    return a
+
+tsmbfc     = undilute(tsmbfc)
+tbmbfc     = undilute(tbmbfc)
+tcalfc     = undilute(tcalfc)
+tglfc      = undilute(tglfc)
+tlatmeltfc = undilute(tlatmeltfc)
 
 
 # ----------------------------------------------------------------------
@@ -270,7 +347,19 @@ for field in outField:
             lim.units         = 'kg'
             lim.long_name     = 'total ice mass'
             lim.standard_name = 'land_ice_mass'
-            lim[:] = imassc[:]
+            # Default: derive the total ice mass from the 2D thickness field
+            # written to lithk, so lim and lithk are consistent by
+            # construction and the mass budget closes on all ice:
+            #     lim[t] = Sum(lithk[t]) * A * rhoi
+            # With --lim_from_imass use scalars.nc:imass instead, which masks
+            # ice thinner than ice_limit (1 m) and therefore leaves a thin-ice
+            # residual in the closure check.
+            if lim_from_imass:
+                lim[:] = imassc[:]
+                print('lim <- scalars.nc:imass')
+            else:
+                lim[:] = lithk_massc[:]
+                print(f'lim <- Sum(lithk)*A*rhoi ({nt} slices)')
 
         if field in ['limnsw']:
             limnsw = ncid.createVariable(field, 'f4', ('time'), fill_value=netCDF4.default_fillvals['f4'])
@@ -335,7 +424,7 @@ for field in outField:
             tendlibmassbfg.units         = 'kg s-1'
             tendlibmassbfg.long_name     = 'Total BMB flux beneath grounded ice'
             tendlibmassbfg.standard_name = 'tendency_of_land_ice_mass_due_to_basal_mass_balance'
-            # GrIS has no floating ice, so the full total_bmb_flux is under
+            # GrIS has no floating ice, so the full total_bmb_flux_tavg is under
             # grounded ice (total_bmlt_float is not available / is zero).
             tendlibmassbfg[:] = tbmbfc[:] - tbmltfc[:]
 
@@ -351,21 +440,28 @@ for field in outField:
             tendlicalvf.units         = 'kg s-1'
             tendlicalvf.long_name     = 'total calving flux'
             tendlicalvf.standard_name = 'tendency_of_land_ice_mass_due_to_calving'
-            tendlicalvf[:] = tcalfc[:]
+            # total_calving_flux_tavg already contains frontal melt; move it
+            # out so tendlicalvf + tendlifmassbf reproduces the total calving
+            # flux without double counting (mass-conservation recipe).
+            tendlicalvf[:] = tcalfc[:] - tlatmeltfc[:]
 
         if field in ['tendlifmassbf']:
             tendlifmassbf = ncid.createVariable(field, 'f4', ('time'), fill_value=netCDF4.default_fillvals['f4'])
             tendlifmassbf.units         = 'kg s-1'
             tendlifmassbf.long_name     = 'total calving and ice front melting flux'
             tendlifmassbf.standard_name = 'tendency_of_land_ice_mass_due_to_calving_and_ice_front_melting'
-            tendlifmassbf[:] = tlatmeltfc[:]  # zeros - not available in GrIS output
+            # Frontal melt (ice front melting), kg/s, negative = loss.
+            # Zero for retreat runs (submarine_melt = 0); from melt_rate_tavg
+            # otherwise, so it is fully consistent with the 2D lifmassbf.
+            tendlifmassbf[:] = tlatmeltfc[:]
 
         if field in ['tendligroundf']:
             tendligroundf = ncid.createVariable(field, 'f4', ('time'), fill_value=netCDF4.default_fillvals['f4'])
             tendligroundf.units         = 'kg s-1'
             tendligroundf.long_name     = 'total grounding line flux'
             tendligroundf.standard_name = 'tendency_of_grounded_ice_mass'
-            tendligroundf[:] = tglfc[:]  # total_gl_flux is available in GrIS output
+            # annual mean; internal flux, NOT part of the mass budget
+            tendligroundf[:] = tglfc[:]
 
         ncid.group = source_id
         ncid.model = ism_id
