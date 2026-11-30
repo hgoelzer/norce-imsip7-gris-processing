@@ -2,7 +2,7 @@
 2D field?
 
 For each case: sum(field)*A vs the matching tendency, reporting max relative
-error. Covers the four flux/scalar pairs and flags any mismatch.
+error. Covers the five flux/scalar pairs and flags any mismatch.
 
 usage: consistency.py <root> [--limit N]
 """
@@ -14,7 +14,9 @@ import numpy as np
 from netCDF4 import Dataset
 
 ROOT = sys.argv[1]
-LIMIT = int(sys.argv[sys.argv.index('--limit') + 1]) if '--limit' in sys.argv else 0
+LIMIT = 0
+if '--limit' in sys.argv:
+    LIMIT = int(sys.argv[sys.argv.index('--limit') + 1])
 
 # 2D field -> scalar tendency
 PAIRS = [('acabf', 'tendacabf'),
@@ -29,13 +31,14 @@ def one_case(case):
     if not lp:
         return None
     nx = len(Dataset(lp[0])['x'])
-    A = 16e6 if nx > 300 else 4e6
+    res_km = 4.0 if nx > 300 else 8.0     # 421x721 -> 4 km, 211x361 -> 8 km
+    A = (res_km * 1000.0) ** 2           # 16e6 m2 at 4 km, 1e6 m2 at 8 km
     out = []
     for f2d, fsc in PAIRS:
         p2 = glob.glob(f'{case}/{f2d}_*.nc')
         ps = glob.glob(f'{case}/{fsc}_*.nc')
         if not p2 or not ps:
-            out.append((fsc, float('nan')))
+            out.append((f2d, fsc, float('nan')))
             continue
         d2 = Dataset(p2[0])
         a = np.ma.filled(d2[f2d][:].astype('f8'), 0.0)
@@ -47,38 +50,37 @@ def one_case(case):
         n = min(len(integ), len(s))
         integ, s = integ[:n], s[:n]
         rel = np.abs(integ - s) / np.maximum(np.abs(s), 1.0)
-        out.append((fsc, float(np.max(rel))))
+        out.append((f2d, fsc, float(np.max(rel))))
     return out
 
 
+# A case dir holds lithk_<stem>_<counter>_<period>.nc; require the counter in
+# the name so a parent directory is never mistaken for a case.
 cases = sorted(
     d for d in glob.glob(os.path.join(ROOT, '**', '*'), recursive=True)
     if os.path.isdir(d) and os.path.basename(d)[:1] in ('C', 'E', 'P')
     and os.path.basename(d)[1:2].isdigit()
-    and glob.glob(os.path.join(d, 'lithk_*.nc')))
+    and glob.glob(os.path.join(d, 'lithk_*_' + os.path.basename(d)
+                               + '_*.nc')))
+
+print(f'cases found: {len(cases)}', flush=True)
 if LIMIT:
     cases = cases[:LIMIT]
 
-stats = {fsc: [] for _, fsc in PAIRS}
-bad = []
+stats = {f2d: [] for f2d, _ in PAIRS}
+bad = set()
 for c in cases:
-    r = one_case(c)
-    if r is None:
-        continue
-    worst = 0.0
-    for fsc, rel in r:
-        stats[fsc].append(rel)
+    for f2d, fsc, rel in one_case(c) or []:
+        stats[f2d].append(rel)
         if rel > 1e-5:
-            worst = max(worst, rel)
-    if worst > 1e-5:
-        bad.append((c, worst))
+            bad.add(c)
 
 print(f'cases checked: {len(cases)}')
-for fsc, _ in PAIRS:
-    v = np.array(stats[fsc], dtype='f8')
+for f2d, fsc in PAIRS:
+    v = np.array(stats[f2d], dtype='f8')
     v = v[np.isfinite(v)]
-    print(f'  {fsc:18s} max_rel={v.max():.2e} '
-          f'p99={np.percentile(v, 99):.2e} n={v.size}')
+    top = f'{v.max():.2e}' if v.size else 'n/a'
+    print(f'  {fsc:18s} max_rel={top} n={v.size}')
 print(f'\ncases with any pair > 1e-5: {len(bad)}')
-for c, w in bad[:20]:
-    print(f'  {os.path.basename(c):6s} {w:.2e}')
+for c in sorted(bad):
+    print(f'  {os.path.basename(c)}')
