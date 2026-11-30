@@ -82,6 +82,8 @@ parser.add_argument('--set_counter', default=None,
 parser.add_argument('--run_dir', default=None,
                     help='Full input run directory; set by run_all_CORE-ESM.py. '
                          'Default: built from --path_exp, --exp, --ESM_num and --RCM_num')
+parser.add_argument('--run_suffix', default='',
+                    help='Suffix of the input run directories, e.g. _Rmed')
 args = parser.parse_args()
 
 exp      = args.exp
@@ -177,7 +179,7 @@ run_dir_map = {
     'ocx':        f"{path_exp}/OCX",
 }
 if exp in run_dir_map:
-    run_dir = args.run_dir or run_dir_map[exp]
+    run_dir = args.run_dir or (run_dir_map[exp] + args.run_suffix)
 else:
     sys.exit(f'Error: unknown experiment {exp}')
 

@@ -6,23 +6,34 @@
 # at a time (never in parallel), and the case directory is wiped first so a
 # partial file cannot be appended to.
 #
-# manifest lines: <counter> <set> <exp> <ESM_num> <RCM_num> <ESM_id> <forcing> <tree>
-#   set is CORE or ESM (already resolved -- one counter, one case)
+# manifest lines: <counter> <tree> <set> <exp> <ESM_num> <RCM_num>
+#                 <ESM_id> <forcing> <res> <suffix>
+#   tree is a proj_otf* name, or RET4/RET8 for the retreat trees
 #
-# usage: rebuild_manifest.sh <manifest> <ppepy> <repo> <proj_root> <dstPath>
+# usage: rebuild_manifest.sh <manifest> <ppepy> <repo> <proj8km> <dstPath>
+#        (retreat trees are found from BM by replacing the ensemble path)
 set -u
 MAN=$1
 PY=$2
 REPO=$3
-B=$4
+BM=$4
 D=$5
+BR=${BR:-$(echo "$BM" | sed 's/norce-ismip7-gris-ensemble-08km/norce-ismip7-gris-ensemble-08km_retreat/')}
+B4=${B4:-$(echo "$BM" | sed 's/08km/04km/g')}
+R4=${R4:-$(echo "$BR" | sed 's/08km/04km/g')}
 NTRY=${NTRY:-4}
 
 cd "$REPO" || exit 1
-while read -r CNT SET EXP ES RCM ESMID FID TREE; do
+while read -r CNT TREE SET EXP ES RCM ESMID FID RES SFX; do
     ESNUM=$ES; [ "$ESNUM" = "None" ] && ESNUM=m01
     OUT="$D/GrIS/NORCE/CISM/PPE/$CNT"
-    echo "===== $CNT $SET $EXP $ESNUM ($TREE) ====="
+    case "$TREE" in
+        RET4) B="$R4"; PT="$B" ;;
+        RET8) B="$BR"; PT="$B" ;;
+        *)    if [ "$RES" = "08" ]; then B="$BM"; else B="$B4"; fi
+              PT="$B/$TREE" ;;
+    esac
+    echo "===== $CNT $SET $EXP $ESNUM ($TREE${SFX:+ $SFX}) ====="
     rm -rf "$OUT"
     ok=1
     for s in ISMIP7_variable_HgridST_processing.py \
@@ -31,10 +42,15 @@ while read -r CNT SET EXP ES RCM ESMID FID TREE; do
              ISMIP7_variable_VelogridST_processing.py; do
         n=1
         while :; do
+            SUFFIX_ARGS=(--run_suffix "$SFX")
+            if [ "$s" = "ISMIP7_variable_HgridFL_processing.py" ]; then
+                SUFFIX_ARGS=(--suffix "$SFX" --run_suffix "$SFX")
+            fi
             if "$PY" "$s" --set_id "$SET" --ESM_id "$ESMID" \
                 --ISM_member_id m002 --forcing_member_id "$FID" \
                 --exp "$EXP" --ESM_num "$ESNUM" --RCM_num "$RCM" \
-                --path_exp "$B/$TREE" --set_counter "$CNT" --dstPath "$D"; then
+                --path_exp "$PT" --set_counter "$CNT" \
+                --dstPath "$D" "${SUFFIX_ARGS[@]}"; then
                 break
             fi
             n=$((n + 1))
