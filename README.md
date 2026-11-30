@@ -1,8 +1,12 @@
 # NORCE ISMIP7 GrIS Processing
 
 Post-processing of the NORCE CISM GrIS (Greenland) runs into ISMIP7-compliant
-NetCDF output (11 CORE experiments), validated with the ISM_SimulationChecker
-(`isschecker`).
+NetCDF output — CORE (C001–C011), ESM (E001–E012) and PPE (P001–P225),
+248 products — validated with the ISM_SimulationChecker (`isschecker`).
+
+**`PRODUCTION.md`** lists the exact scripts and commands that produced the
+delivered 248-case, mass-conserving submission. It is mirrored on NIRD at
+`/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing/`.
 
 This repo is the Greenland (GrIS) counterpart of `norce-ismip7-ais-processing/`
 and follows the same structure, naming conventions and directory layout.

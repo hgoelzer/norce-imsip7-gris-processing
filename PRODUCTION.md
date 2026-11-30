@@ -1,0 +1,159 @@
+# Producing the NORCE-CISM GrIS ISMIP7 submission
+
+Scripts and commands that produced the 248 mass-conserving products
+(CORE C001–C011, ESM E001–E012, PPE P001–P225) under
+`$DST/GrIS/NORCE/CISM/{CORE,ESM,PPE}/<counter>/`.
+
+Environment — the `nc` conda env has netCDF4 + numpy + scipy; the
+`ismip7-scalars` env lacks scipy and cannot run VelogridST:
+
+```bash
+PY=/nird/datapeak/NS11016K/miniforge3_26/envs/nc/bin/python
+REPO=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing/norce-ismip7-gris-processing
+DST=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing/GrIS_full
+M4=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/mali/cism_storage/norce-ismip7-gris-ensemble-04km/GrIS_04km_v01_geo01_ghf01_smb01_otf01_pow
+M8=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/mali/cism_storage/norce-ismip7-gris-ensemble-08km/GrIS_08km_v01_geo01_ghf01_smb01_otf01_pow
+R4=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/norce-ismip7-gris-ensemble-04km_retreat/GrIS_04km_v01_geo01_ghf01_smb01_otf01_pow/proj
+R8=/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/norce-ismip7-gris-ensemble-08km_retreat/GrIS_08km_v01_geo01_ghf01_smb01_otf01_pow/proj
+```
+
+## 1. Code
+
+```bash
+cd /nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing
+git clone <repo> norce-ismip7-gris-processing
+cd norce-ismip7-gris-processing
+git checkout hgoelzer/esm-ppe
+```
+
+Without GitHub credentials on NIRD, ship a bundle and fetch from it:
+
+```bash
+git fetch ../esm-ppe.bundle hgoelzer/esm-ppe:refs/tmp/x -f
+git reset --hard refs/tmp/x
+```
+
+## 2. Smoke test one case
+
+```bash
+$PY run_all_CORE-ESM.py --set CORE --exp C001 \
+    --path_exp $M4/proj_otf4.20 --dstPath $DST
+$PY verify_masscons.py $DST/GrIS/NORCE/CISM/CORE/C001
+# expect: VERDICT: CONSERVED (interior years)
+```
+
+## 3. CORE and ESM (23 cases), 4 km, `proj_otf4.20`
+
+```bash
+$PY run_all_CORE-ESM.py --set CORE --path_exp $M4/proj_otf4.20 --dstPath $DST
+$PY run_all_CORE-ESM.py --set ESM  --path_exp $M4/proj_otf4.20 --dstPath $DST
+```
+
+Two copies can run in parallel (separate output trees, READONLY input).
+
+
+## 4. PPE groups, 4 km: P001–P046
+
+```bash
+$PY run_all_CORE-ESM.py --res 4 --start P001 --ISM_member_id m001 \
+    --forcing_member_id f003 --path_exp $M4/proj_otf6.40 --dstPath $DST
+$PY run_all_CORE-ESM.py --res 4 --start P024 --ISM_member_id m001 \
+    --forcing_member_id f004 --path_exp $M4/proj_otf3.20 --dstPath $DST
+```
+
+## 5. PPE groups, 8 km: P047–P115
+
+```bash
+$PY run_all_CORE-ESM.py --set CORE --res 8 --start P047 \
+    --ISM_member_id m002 --path_exp $M8/proj_otf4.20 --dstPath $DST
+$PY run_all_CORE-ESM.py --set ESM  --res 8 --start P058 \
+    --ISM_member_id m002 --path_exp $M8/proj_otf4.20 --dstPath $DST
+$PY run_all_CORE-ESM.py --res 8 --start P070 --ISM_member_id m002 \
+    --forcing_member_id f003 --path_exp $M8/proj_otf6.40 --dstPath $DST
+$PY run_all_CORE-ESM.py --res 8 --start P093 --ISM_member_id m002 \
+    --forcing_member_id f004 --path_exp $M8/proj_otf3.20 --dstPath $DST
+```
+
+## 6. PPE retreat groups: P116–P225
+
+`--suffix` selects the retreat run set (`Rlow`, `Rmed`, `Rhigh`, `R05`, `R95`).
+
+```bash
+# 4 km (04km_retreat tree)
+for g in "P116 Rlow f005" "P127 Rmed f006" "P138 Rhigh f007" \
+         "P149 R05 f008"  "P160 R95 f009"; do
+    set -- $g
+    $PY run_all_CORE-ESM.py --set CORE --res 4 --start $1 \
+        --ISM_member_id m001 --forcing_member_id $3 \
+        --path_exp $R4 --suffix $2 --dstPath $DST
+done
+
+# 8 km (08km_retreat tree)
+for g in "P171 Rlow f005" "P182 Rmed f006" "P193 Rhigh f007" \
+         "P204 R05 f008"  "P215 R95 f009"; do
+    set -- $g
+    $PY run_all_CORE-ESM.py --set CORE --res 8 --start $1 \
+        --ISM_member_id m002 --forcing_member_id $3 \
+        --path_exp $R8 --suffix $2 --dstPath $DST
+done
+```
+
+`ppe_commands.sh` holds the same 15 groups as copy-paste lines — keep the two
+in step. CORE/ESM use the `C`/`E` counters; PPE uses `--start`.
+
+## 7. Verify the whole ensemble
+
+```bash
+$PY sweep_masscons.py $DST/GrIS/NORCE/CISM
+# resolution is detected per case (nx 421 -> 4 km, 211 -> 8 km)
+# expected: 248/248 cases conserved (interior years)
+
+## 8. Rebuilding individual cases
+
+`rebuild_manifest.sh` rebuilds named counters serially and retries each script
+(the datalake mount raises transient `NetCDF: HDF error`). Manifest lines:
+
+```
+<counter> <tree> <set> <exp> <ESM_num> <RCM_num> <ESM_id> <forcing> <res> <suffix>
+```
+
+Counters must be derived from the wrapper's `RUNS` order, never hand-picked —
+`--start` numbers only the *selected* runs, so a wrong base silently writes a
+run into the wrong counter.
+
+```bash
+./rebuild_manifest.sh fix.list $PY $REPO $M8 $DST
+```
+
+## 9. Known operational hazards
+
+1. **`NetCDF: HDF error`.** The `/nird/datalake` FUSE mount intermittently
+   fails on `Dataset.close()` when writing case files, mostly under parallel
+   write load. The same code and inputs succeed on `/nird/datapeak`. Run the
+   streams serially, or build on datapeak and copy the case directory in.
+2. **Counter drift.** Verify after any rebuild that the case directory holds
+   exactly 27 files for one run tag.
+3. **`filePrev`.** HgridFL reads the previous run (historical: its own
+   `restart_in.nc`; projections: historical `output.nc`). `--path_exp` must
+   point at the proj directory (e.g. `$M4/proj_otf4.20`), not the tree root.
+4. **Missing scipy.** VelogridST fails in `ismip7-scalars`; use `nc`.
+5. **Masking flux fields.** Do not mask `libmassbfgr` or `acabf` by
+   `f_ground`/`ice_mask`: thin ice below the 1 m `ice_limit` still carries
+   applied melt and SMB that the scalars include, and masking it breaks the
+   budget (see README § Mass conservation).
+
+## 10. Delivered state (2026-11-30)
+
+| | |
+|---|---|
+| case directories | CORE 11 + ESM 12 + PPE 225 = **248** |
+| files per case | 27 |
+| size | 496 GB |
+| sweep | **248/248 conserved**, interior \|residual\| 0.000–0.023 Gt/yr |
+| branch / HEAD | `hgoelzer/esm-ppe` @ `e8bdaa9` |
+
+The last written slice of each run is a single-step window (upstream cumulator
+boundary effect); its residual is reported but excluded from the verdict, and
+the submission periods are unchanged.
+
+```
