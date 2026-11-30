@@ -270,11 +270,19 @@ try:
     with Dataset(f'{_run_dir_scalar}/output_tavg.nc', 'r') as _t:
         _smb2d_ = np.array(_t['sfc_mbal_flux_tavg'][:], dtype='f8')
         _melt2d = np.array(_t['melt_rate_tavg'][:], dtype='f8')
-    _i = 2 if nt > 3 else nt - 1
     # total_smb_flux_tavg [kg/s] = sum(sfc_mbal_flux_tavg) * A   ->  A in m^2
-    _A = abs(float(tsmbfc[_i])) / float(np.sum(_smb2d_[_i]))
-    if not 1e6 < _A < 1e9:
-        sys.exit(f'Error: derived cell area {_A:.4g} m2 is implausible')
+    # The scalar and the field sum can both be negative; A is the magnitude
+    # ratio, so take abs() of both. Use the first slice where neither is ~0
+    # (a zero-SMB slice would give 0/0 or inf).
+    _A = None
+    for _k in range(nt):
+        _s = float(np.sum(_smb2d_[_k]))
+        if abs(_s) > 1e-6 and abs(float(tsmbfc[_k])) > 1.0:
+            _A = abs(float(tsmbfc[_k]))/abs(_s)
+            break
+    if _A is None or not 1e6 < _A < 1e9:
+        sys.exit(f'Error: derived cell area {_A} m2 is implausible')
+    print(f'cell area A = {_A:.6g} m2')
     tlatmeltfc = -rhoi*np.sum(_melt2d, axis=(1, 2), dtype='f8')*_A/sPerY_scalar
 except Exception:
     sys.exit('Error: cannot derive grid area for the frontal-melt scalar '
