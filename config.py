@@ -4,10 +4,10 @@ Top-level configuration for the ISMIP7 NORCE GrIS processing scripts.
 
 All processing scripts (ISMIP7_scalar_processing.py,
 ISMIP7_variable_HgridST_processing.py, ISMIP7_variable_HgridFL_processing.py,
-ISMIP7_variable_VelogridST_processing.py) and the wrapper (run_all_CORE.py)
-import their defaults from this file. Edit the values here to change them
-for all scripts at once; individual scripts can still override them on the
-command line (--path_exp, --dstPath).
+ISMIP7_variable_VelogridST_processing.py) and the wrapper (run_all_CORE-ESM.py,
+CORE, ESM and PPE sets) import their defaults from this file. Edit the values
+here to change them for all scripts at once; individual scripts can still
+override them on the command line (--path_exp, --dstPath).
 
 The scripts require a python environment with netCDF4, numpy and scipy
 installed (see README.md for how to create one); run them with that

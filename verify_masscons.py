@@ -79,9 +79,13 @@ def load(case_dir):
     return lithk, flux, scalars, dt, stamps('lithk'), stamps('lim'), tb
 
 
-def check(case_dir, res, verbose=False):
+def check(case_dir, res=None, verbose=False):
     lithk, flux, sc, dt, t_st_lithk, t_st_lim, tb = load(case_dir)
     nt, ny, nx = lithk.shape
+    if res is None:
+        # Detect the grid: 721x421 -> 4 km, 361x211 -> 8 km
+        res = 4.0 if nx > 300 else 8.0
+        print(f'res    : {res:g} km (detected from nx={nx})')
     A = (float(res)*1000.0)**2          # km -> m, A = res^2
 
     mass_2d = np.sum(lithk*A*rhoi, axis=(1, 2)) / GT
@@ -151,8 +155,9 @@ def check(case_dir, res, verbose=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument('case_dir')
-    parser.add_argument('--res', type=float, required=True,
-                        help='Grid resolution in km (4 for CORE, 8 for PPE)')
+    parser.add_argument('--res', type=float, default=None,
+                        help='Grid resolution in km; default: detected from nx '
+                             '(421 -> 4 km, 211 -> 8 km)')
     parser.add_argument('--verbose', action='store_true')
     args = parser.parse_args()
     ok = check(args.case_dir, args.res, args.verbose)

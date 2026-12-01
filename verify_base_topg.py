@@ -20,7 +20,8 @@ import sys
 import numpy as np
 from netCDF4 import Dataset
 
-DST = '/nird/datalake/NS11016K/users/heig/ISMIP7/data_processing/GrIS/NORCE/CISM4/CORE'
+DST = ('/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing'
+       '/GrIS_full/GrIS/NORCE/CISM/CORE')
 TOL = 1.0e-2
 FILL = 9.96921e+36
 
@@ -39,7 +40,8 @@ def known(a):
 
 
 def main():
-    counters = sorted(glob.glob(f'{DST}/C*'))
+    root = sys.argv[1] if len(sys.argv) > 1 else DST
+    counters = sorted(glob.glob(f'{root}/C*'))
     total_err = 0
     for d in counters:
         sc = os.path.basename(d)
