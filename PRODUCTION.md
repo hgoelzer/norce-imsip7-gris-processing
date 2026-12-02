@@ -126,8 +126,11 @@ terms disagree, if the disagreement is small next to the 1 Gt/yr tolerance.
 (the datalake mount raises transient `NetCDF: HDF error`). Manifest lines:
 
 ```
-<counter> <tree> <set> <exp> <ESM_num> <RCM_num> <ESM_id> <forcing> <res> <suffix>
+<counter> <tree> <set> <exp> <ESM_num> <RCM_num> <ESM_id> <forcing> <ISM_member> <res> <suffix>
 ```
+
+`ISM_member` is `m001` for the 4 km retreat groups (P116–P170) and `m002` for
+the 8 km ones (P171–P225); it is read per line, never hardcoded.
 
 Counters must be derived from the wrapper's `RUNS` order, never hand-picked —
 `--start` numbers only the *selected* runs, so a wrong base silently writes a

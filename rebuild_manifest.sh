@@ -7,8 +7,11 @@
 # partial file cannot be appended to.
 #
 # manifest lines: <counter> <tree> <set> <exp> <ESM_num> <RCM_num>
-#                 <ESM_id> <forcing> <res> <suffix>
+#                 <ESM_id> <forcing> <ISM_member> <res> <suffix>
 #   tree is a proj_otf* name, or RET4/RET8 for the retreat trees
+#   ISM_member is m001 or m002 (4 km retreat groups use m001, 8 km m002);
+#   it must come from the manifest, never be hardcoded: the 4 km PPE
+#   retreat groups P116-P170 carry m001, so a fixed m002 mislabels them.
 #
 # usage: rebuild_manifest.sh <manifest> <ppepy> <repo> <proj8km> <dstPath>
 #        (retreat trees are found from BM by replacing the ensemble path)
@@ -24,8 +27,9 @@ R4=${R4:-$(echo "$BR" | sed 's/08km/04km/g')}
 NTRY=${NTRY:-4}
 
 cd "$REPO" || exit 1
-while read -r CNT TREE SET EXP ES RCM ESMID FID RES SFX; do
+while read -r CNT TREE SET EXP ES RCM ESMID FID ISMID RES SFX; do
     ESNUM=$ES; [ "$ESNUM" = "None" ] && ESNUM=m01
+    [ -n "$ISMID" ] || ISMID=m002
     OUT="$D/GrIS/NORCE/CISM/PPE/$CNT"
     case "$TREE" in
         RET4) B="$R4"; PT="$B" ;;
@@ -47,7 +51,7 @@ while read -r CNT TREE SET EXP ES RCM ESMID FID RES SFX; do
                 SUFFIX_ARGS=(--suffix "$SFX" --run_suffix "$SFX")
             fi
             if "$PY" "$s" --set_id "$SET" --ESM_id "$ESMID" \
-                --ISM_member_id m002 --forcing_member_id "$FID" \
+                --ISM_member_id "$ISMID" --forcing_member_id "$FID" \
                 --exp "$EXP" --ESM_num "$ESNUM" --RCM_num "$RCM" \
                 --path_exp "$PT" --set_counter "$CNT" \
                 --dstPath "$D" "${SUFFIX_ARGS[@]}"; then
