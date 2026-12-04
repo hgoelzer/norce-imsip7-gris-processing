@@ -38,6 +38,10 @@ case $MODE in
     *)    echo "ERROR: mode must be dry or real, got '$MODE'"; exit 1 ;;
 esac
 
+# One log per run keeps the ERRORS/SKIPPED tallies meaningful; the previous
+# run is kept beside it and never summarised.
+if [ -f "$LOG" ]; then mv -f "$LOG" "$LOG.prev"; fi
+
 # nccopy sits next to the interpreter in the `nc` env.
 PATH=$(dirname "$PY"):$PATH
 export PATH
@@ -60,10 +64,18 @@ rc=$?
 {
     echo "--- du AFTER ---"
     du -sh "$CISM"/CORE "$CISM"/ESM "$CISM"/PPE
-    echo "ERRORS=$(grep -c '^\[[0-9]*/[0-9]*\] ERROR' "$LOG")"
+    # The tool prints "[i/n] ERROR: ..." on its own line and exits 0, so the
+    # exit code alone cannot be trusted: count the lines.
+    echo "ERRORS=$(grep -c ' ERROR: ' "$LOG")"
     echo "SKIPPED=$(grep -c ' SKIP: ' "$LOG")"
     echo "END $(date -Is) rc=$rc"
 } >> "$LOG" 2>&1
+
+errors=$(grep -c ' ERROR: ' "$LOG")
+if [ "$errors" -gt 0 ]; then
+    rc=1
+    echo "FAILED: $errors file(s) errored, no done flag written" >&2
+fi
 
 if [ "$MODE" = real ] && [ "$rc" -eq 0 ]; then
     echo "COMPRESS_DONE $(date -Is)" > "$LOGDIR/compress_products.done"
