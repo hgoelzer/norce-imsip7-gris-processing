@@ -176,3 +176,50 @@ the submission periods are unchanged.
 
 Logs for all three checks: `$DST/logs/{sweep_full,consistency_full,
 base_topg}.log`; probe scripts archived at `$DST/archive/probes_20261130/`.
+
+## 11. Compressing the delivered products
+
+The processors write every variable raw (`filters() {zlib: False,
+complevel: 0}`), so the 248 case directories use ~496 GB. Deflate at
+level 4 keeps the values and the packing attributes and cuts the tree to
+roughly a third.
+
+`compress_products.sh` drives `compress_nc.py` (both in this repo) over
+**CORE + ESM + PPE**. Each file is rewritten through a temp file in the
+same directory, validated as NetCDF, then atomically replaced, so a
+failed or interrupted file never leaves a truncated product behind.
+Files that already carry zlib are skipped: reruns are no-ops.
+
+The preliminary `C001`/`C007` submission tree is **not** in scope, and
+`$DST/GrIS_full` holds no symlinks or hardlinks, so the in-place rewrite
+cannot reach delivered submission files.
+
+```bash
+# dry run first: enumerates the files, touches nothing
+bash compress_products.sh $PY $DST dry 8
+
+# real run, detached (login sessions drop)
+setsid nohup bash compress_products.sh $PY $DST real 8 \
+    > $DST/logs/compress_products.out 2>&1 < /dev/null &
+
+# completion: $DST/logs/compress_products.done, log .../compress_products.log
+```
+
+Log: `du` before/after, the per-file `OK:` / `SKIP:` / `ERROR:` lines,
+the tool's SUMMARY block, and `ERRORS=` / `SKIPPED=` / `END rc=`.
+
+Verification gate after a real run:
+
+```bash
+grep -c '^\[[0-9]*/[0-9]*\] ERROR' $DST/logs/compress_products.log   # 0
+bash compress_products.sh $PY $DST dry 8    # every file: SKIP already compressed
+$PY verify_masscons.py $DST/GrIS/NORCE/CISM/CORE/C001               # CONSERVED
+$PY verify_masscons.py $DST/GrIS/NORCE/CISM/PPE/P116 --res 4        # 4 km
+$PY verify_masscons.py $DST/GrIS/NORCE/CISM/PPE/P171 --res 8        # 8 km
+```
+
+Operational notes: run it detached on the NIRD login node (sessions
+drop); `nccopy` comes from the `nc` env's `bin/`, which the driver puts on
+`PATH`; the datalake FUSE mount raises transient `NetCDF: HDF error`
+(§9 item 1) — the file stops at the temp stage and keeps its original,
+so rerun the job to pick it up.
