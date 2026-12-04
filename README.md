@@ -87,14 +87,23 @@ P001–P225 are listed in `ppe_commands.sh`.
 - `run_all_CORE-ESM.py` — wrapper over all 4 scripts for CORE (C001–C011),
   ESM (E001–E012) and PPE (P001–P225) runs (`--set`, `--exp`, `--start`,
   `--res`, `--suffix`, `--path_exp`, `--dstPath`, `--dryrun`)
-- `config.py` — central config (paths, interpreter, `ISM_ID`). **Edit this, not
-  the scripts**, to change paths.
+- `config.py` — live configuration (`PATH_EXP`, `DST_PATH`, metadata, `ISM_ID`).
+  **Edit this, not the scripts**, to change paths. `config_otf.py` is the
+  archived pre-`GrIS_full` variant (old-driver input tree) kept for
+  reproducibility of the OTF-era runs.
 - `CORE.csv` / `ESM.csv` — experiment tables: counter_id, experiment_id
   (lowercase: `ctrl`), start/end year, ESM_id
 - `ppe_commands.sh` — the 15 PPE groups (input tree, `--start`, member ids)
+- `build_manifest.py` / `rebuild_manifest.sh` — derive and apply named-counter
+  rebuild manifests (PRODUCTION.md §8)
+- `run_retreat_rebuild.sh` — rebuild the 110 retreat PPE products, wipe-first,
+  with retries (PRODUCTION.md §6)
 - `verify_masscons.py` / `sweep_masscons.py` — mass-conservation checks
+- `consistency.py` — scalar-vs-2D consistency, 5 tendency pairs
 - `verify_base_topg.py` — offline replication of the isschecker base/topg/orog
   consistency tests
+- `compress_nc.py` / `compress_products.sh` — in-place deflate of the products
+  (PRODUCTION.md §11)
 - Output: `../GrIS/NORCE/{ISM_ID}/{CORE,ESM,PPE}/{counter}/` — 27 files per case
 
 ## Usage
@@ -155,7 +164,8 @@ The tendencies are built to make the flux terms fully explain the mass change
    `Sum(libmassbfgr)*A == tendlibmassbfgr` to float32.
 
 Retreat-ensemble input dirs carry a `_Rmed`-style suffix; pass it with
-`--run_suffix _Rmed` to the individual scripts or to the wrapper.
+`--suffix Rmed` to the wrapper or `--run_suffix _Rmed` to the individual
+scripts.
 
 The **last** written slice is a single-step mean (upstream cumulator boundary
 effect) and is kept as requested (submission period unchanged); its residual
@@ -177,13 +187,21 @@ python consistency.py <dstPath>/GrIS/NORCE/CISM # scalar vs 2D, 5 pairs
 max relative error per pair and the cases over `1e-5`. Cell area comes from
 the grid (`(4|8 km)^2` = 16e6 / 1e6 m2), not from a hard-coded constant.
 
-Delivered run (2026-11-30, 248 cases,
-`GrIS_full/GrIS/NORCE/CISM`): mass **248/248 conserved**;
-consistency **247/248 clean** (max 2.5e-7); base/topg/orog **0 violations**.
-The single flag is P119 `tendacabf`, 3.8e-5 on one year: that year's `acabf`
-is a domain-wide ±1e-4 kg/s field cancelling to 182.3 kg/s, and float32
-storage of it leaves ~7 kg/s of noise. Accepted — a precision artifact, not a
-transform bug.
+Delivered run (248 cases, `GrIS_full/GrIS/NORCE/CISM`, NIRD
+`/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/ISMIP7-processing/`):
+
+- 2026-11-30, CORE + ESM + P001–P115: mass **248/248 conserved**;
+  consistency **247/248 clean** (max 2.5e-7); base/topg/orog **0 violations**.
+  The single flag was P119 `tendacabf`, 3.8e-5 on one year: that year's `acabf`
+  is a domain-wide ±1e-4 kg/s field cancelling to 182.3 kg/s, and float32
+  storage leaves ~7 kg/s of noise. Accepted — a precision artifact, not a
+  transform bug.
+- 2026-12-04, retreat P116–P225 rebuilt from the new `otf00` runs
+  (`cases_ok=110 cases_bad=0`): mass **110/110 conserved**, consistency
+  **0/225 cases above 1e-5** (`tendacabf` max_rel now 6.65e-06).
+- 2026-12-04, compression (PRODUCTION.md §11): **519.9 GB → 107.9 GB
+  (79.2 %)**, 6696 files, lossless; a re-dry-run skips all 6696 as already
+  compressed.
 
 ## GrIS-specific differences from the AIS processing
 

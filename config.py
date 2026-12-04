@@ -19,12 +19,15 @@ import os
 # ----------------------------------------------------------------------
 # Path to the CISM model output (proj run directory, READONLY)
 # ----------------------------------------------------------------------
-PATH_EXP = '/nird/datapeak/NS5011K/users/mali/CISM/GrIS/cism_storage/ismip7_gris_04km_old_driver/GrIS_04km_v01_geo01_ghf01_smb01_otf01_pow/proj'
+PATH_EXP = ('/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/mali/cism_storage/'
+            'norce-ismip7-gris-ensemble-04km/'
+            'GrIS_04km_v01_geo01_ghf01_smb01_otf01_pow/proj_otf4.20')
 
 # ----------------------------------------------------------------------
 # Base path for the ISMIP7 output data
 # ----------------------------------------------------------------------
-DST_PATH = '/nird/datapeak/NS5011K/users/heig/ISMIP7'
+DST_PATH = ('/nird/datalake/NS5011K/MIPs/ISMIP7/GrIS/heig/'
+            'ISMIP7-processing/GrIS_full')
 
 # ----------------------------------------------------------------------
 # Strings for the output directory tree and file names
