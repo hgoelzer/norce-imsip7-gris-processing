@@ -223,3 +223,22 @@ drop); `nccopy` comes from the `nc` env's `bin/`, which the driver puts on
 `PATH`; the datalake FUSE mount raises transient `NetCDF: HDF error`
 (§9 item 1) — the file stops at the temp stage and keeps its original,
 so rerun the job to pick it up.
+
+Do not interrupt a run: `compress_nc.py` reports an interrupted worker as
+`ERROR: nccopy failed for …` followed by a `KeyboardInterrupt`
+traceback, even though the temp file it had already written is valid and
+in place. Verify the size on disk before treating such a line as a lost
+file, then rerun — completed files are skipped.
+
+Measured 2026-12-04 on the 248 delivered cases (6696 NetCDF files):
+
+| | before | after | saved |
+|---|---|---|---|
+| CORE | 41 GB | 8.3 GB | 80% |
+| ESM | 26 GB | 5.4 GB | 79% |
+| PPE | 431 GB | 90 GB | 79% |
+| **total** | **519.9 GB** | **107.9 GB** | **79.2%** |
+
+1 h 50 m wall at `-j 8`; the second pass skipped all 6696 files as already
+compressed. `verify_masscons.py` on `CORE/C001`, `PPE/P116` (4 km) and
+`PPE/P171` (8 km) reports `VERDICT: CONSERVED` after compression.
